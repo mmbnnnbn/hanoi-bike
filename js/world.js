@@ -1,0 +1,203 @@
+// The city as plain numbers: where the walls, roads and landmarks are, and what you bump into.
+// No graphics in here, so tests/check.mjs can run it without a browser. Units are metres; x is east, z is south.
+
+export const BRIDGE = { ax: 208.2, az: 50.2, bx: 162.3, bz: 45.7, half: 1.7 }; // Thê Húc, from the shore to the island
+export const GATE = { x: 124.4, z: -682.5, angle: Math.atan2(-0.977, 0.2) }; // Ô Quan Chưởng; angle is the way through
+export const START = { x: -8, z: -170 }; // on Hàng Đào, a short roll from the lake
+
+// `r` is how close you must ride, in metres, to collect the place.
+export const PLACES = [
+  { name: 'Tháp Rùa', note: 'Turtle Tower, on its islet in Hoàn Kiếm Lake', x: 134.3, z: 370.3, r: 118 },
+  { name: 'Cầu Thê Húc & Đền Ngọc Sơn', note: 'The red bridge and the island temple', x: 157, z: 52, r: 11 },
+  { name: 'Tượng Lý Thái Tổ', note: 'The king who made Hanoi the capital in 1010', x: 363.8, z: 413.2, r: 20 },
+  { name: 'Nhà hát Lớn', note: 'Hanoi Opera House, opened in 1911', x: 660, z: 767, r: 28 },
+  { name: 'Nhà thờ Lớn', note: "St Joseph's Cathedral, from 1886", x: -182, z: 260, r: 26 },
+  { name: 'Phố Tạ Hiện', note: 'Beer street: plastic stools and bia hơi', x: 109, z: -426, r: 16 },
+  { name: 'Ô Quan Chưởng', note: 'The last old city gate. Ride through it!', x: 124.4, z: -682.5, r: 9 },
+  { name: 'Chợ Đồng Xuân', note: 'The biggest market in the Old Quarter', x: -207, z: -745, r: 18 },
+  { name: 'Vòm cầu Phùng Hưng', note: 'Murals in the arches under the railway', x: -531, z: -475, r: 20 },
+];
+
+const CELL = 8;
+const key = (cx, cz) => cx * 4096 + cz;
+const points = (flat) => {
+  const out = [];
+  for (let i = 0; i < flat.length; i += 2) out.push([flat[i] / 10, flat[i + 1] / 10]);
+  return out;
+};
+// Fixed "random" number from 0 to 1, so the city looks the same on every visit.
+export const hash = (a, b = 0) => {
+  const s = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453;
+  return s - Math.floor(s);
+};
+
+// Nearest point to (x, z) on the line from a to b.
+function nearestOnLine(x, z, ax, az, bx, bz) {
+  const dx = bx - ax, dz = bz - az;
+  const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+  return [ax + dx * t, az + dz * t];
+}
+
+export function makeWorld(map) {
+  const walls = [], wallCells = new Map(); // [ax, az, bx, bz, radius, low]; a post is a wall of zero length with a radius
+  const roadCells = new Map();
+
+  function index(cells, item, ax, az, bx, bz, pad) {
+    for (let cx = Math.floor((Math.min(ax, bx) - pad) / CELL); cx <= Math.floor((Math.max(ax, bx) + pad) / CELL); cx++)
+      for (let cz = Math.floor((Math.min(az, bz) - pad) / CELL); cz <= Math.floor((Math.max(az, bz) + pad) / CELL); cz++) {
+        const k = key(cx, cz);
+        if (!cells.has(k)) cells.set(k, []);
+        cells.get(k).push(item);
+      }
+  }
+  function addWall(ax, az, bx, bz, r = 0, low = false) { // you can see over a low wall
+    const wall = [ax, az, bx, bz, r, low];
+    walls.push(wall);
+    index(wallCells, wall, ax, az, bx, bz, r ? r + 0.9 : 2); // reach must cover the largest circle ever tested
+  }
+  const addPost = (x, z, r) => addWall(x, z, x, z, r);
+  const addRing = (ring) => ring.forEach((p, i) => addWall(...p, ...ring[(i + 1) % ring.length]));
+  // A turned rectangle: `angle` is the direction its depth `d` points.
+  function addBox(x, z, w, d, angle) {
+    const s = Math.sin(angle), c = Math.cos(angle);
+    addRing([[-w, -d], [w, -d], [w, d], [-w, d]].map(([u, v]) => [x + (u * c + v * s) / 2, z + (-u * s + v * c) / 2]));
+  }
+
+  const buildings = map.buildings.map(([levels, open, flags, flat]) => ({ levels, open, flags, ring: points(flat) }));
+  for (const b of buildings) if (!b.open) addRing(b.ring);
+
+  const roads = map.roads.map(([kind, width, name, oneway, flat]) => ({ kind, width, name: map.names[name] ?? '', oneway, line: points(flat) }));
+  for (const road of roads) {
+    if (road.kind > 2) continue;
+    for (let i = 1; i < road.line.length; i++) {
+      const [a, b] = [road.line[i - 1], road.line[i]];
+      index(roadCells, { road, ax: a[0], az: a[1], bx: b[0], bz: b[1] }, ...a, ...b, 22);
+    }
+  }
+  function nearestRoad(x, z, maxKind = 2, named = false) {
+    let best = null, bestD = Infinity;
+    for (const s of roadCells.get(key(Math.floor(x / CELL), Math.floor(z / CELL))) ?? []) {
+      if (s.road.kind > maxKind || (named && !s.road.name)) continue;
+      const [px, pz] = nearestOnLine(x, z, s.ax, s.az, s.bx, s.bz);
+      const d = Math.hypot(x - px, z - pz);
+      if (d < bestD) {
+        bestD = d;
+        const len = Math.hypot(s.bx - s.ax, s.bz - s.az) || 1;
+        best = { road: s.road, x: px, z: pz, dx: (s.bx - s.ax) / len, dz: (s.bz - s.az) / len, distance: d };
+      }
+    }
+    return best;
+  }
+
+  // Lakes: the bank is a wall, except where the red bridge crosses it.
+  const water = map.water.map(points), islands = map.islands.map(points);
+  const bl = Math.hypot(BRIDGE.bx - BRIDGE.ax, BRIDGE.bz - BRIDGE.az);
+  const bd = [(BRIDGE.bx - BRIDGE.ax) / bl, (BRIDGE.bz - BRIDGE.az) / bl];
+  function onBridge(x, z) { // how far along the bridge, 0 to 1, or -1 when off it
+    const u = (x - BRIDGE.ax) * bd[0] + (z - BRIDGE.az) * bd[1], v = (x - BRIDGE.ax) * -bd[1] + (z - BRIDGE.az) * bd[0];
+    return Math.abs(v) <= BRIDGE.half + 0.1 && u >= -4 && u <= bl + 4 ? Math.max(0, Math.min(1, u / bl)) : -1;
+  }
+  for (const ring of [...water, ...islands])
+    ring.forEach(([ax, az], i) => {
+      const [bx, bz] = ring[(i + 1) % ring.length];
+      const steps = Math.hypot(ax - BRIDGE.ax, az - BRIDGE.az) < 120 ? Math.ceil(Math.hypot(bx - ax, bz - az) / 0.4) : 1;
+      for (let s = 0; s < steps; s++) {
+        const p = [ax + ((bx - ax) * s) / steps, az + ((bz - az) * s) / steps];
+        const q = [ax + ((bx - ax) * (s + 1)) / steps, az + ((bz - az) * (s + 1)) / steps];
+        if (steps === 1 || onBridge((p[0] + q[0]) / 2, (p[1] + q[1]) / 2) < 0) addWall(...p, ...q, 0, true);
+      }
+    });
+  for (const side of [-1, 1]) {
+    const ox = -bd[1] * BRIDGE.half * side, oz = bd[0] * BRIDGE.half * side;
+    addWall(BRIDGE.ax - bd[0] * 2 + ox, BRIDGE.az - bd[1] * 2 + oz, BRIDGE.bx + bd[0] * 2 + ox, BRIDGE.bz + bd[1] * 2 + oz, 0, true);
+  }
+  const groundY = (x, z) => { const t = onBridge(x, z); return t < 0 ? 0 : Math.sin(Math.PI * t) * 1.5; };
+
+  // The railway climbs from street level in the south onto a stone viaduct. Arches stay open where streets cross.
+  const rail = [];
+  for (const line of map.rails.map(points))
+    for (let i = 1; i < line.length; i++) {
+      const [ax, az] = line[i - 1], [bx, bz] = line[i];
+      const len = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.round(len / 5));
+      for (let k = 0; k < n; k++) {
+        const x = ax + ((bx - ax) * (k + 0.5)) / n, z = az + ((bz - az) * (k + 0.5)) / n;
+        const height = 5 * Math.max(0, Math.min(1, (-60 - z) / 300));
+        const near = nearestRoad(x, z);
+        const crossing = near !== null && near.distance < near.road.width / 2 + 4.5;
+        const piece = { x, z, angle: Math.atan2(bx - ax, bz - az), length: len / n, height, solid: height > 0.4 && !(crossing && height > 2) };
+        rail.push(piece);
+        if (piece.solid) addBox(x, z, 7, piece.length, piece.angle);
+      }
+    }
+
+  const landmarks = Object.fromEntries(Object.entries(map.landmarks).map(([k, flat]) => [k, points(flat)]));
+  addRing(landmarks.cathedral);
+  addRing(landmarks.opera);
+  addBox(144, 53.5, 15, 9, -0.15); // the temple hall
+  addPost(363.8, 413.2, 4);
+  for (const side of [-1, 1]) // the gate's two solid halves, with the arch between them
+    addBox(GATE.x + Math.cos(GATE.angle) * 5.2 * side, GATE.z - Math.sin(GATE.angle) * 5.2 * side, 6.4, 7, GATE.angle);
+
+  const trees = points(map.trees).filter(([x, z]) => {
+    const near = nearestRoad(x, z, 1);
+    return !near || near.distance > near.road.width / 2;
+  });
+  for (const [x, z] of trees) addPost(x, z, 0.3);
+
+  const [x0, z0, x1, z1] = map.bounds.map((v) => v / 10);
+
+  // Push a circle out of every wall it overlaps. Changes `p`; returns the last push direction, or null.
+  function collide(p, r, posts = true) {
+    let hit = null;
+    for (let pass = 0; pass < 4; pass++) {
+      let moved = false;
+      for (const w of wallCells.get(key(Math.floor(p.x / CELL), Math.floor(p.z / CELL))) ?? []) {
+        if ((w[4] || w[5]) && !posts) continue;
+        const [px, pz] = nearestOnLine(p.x, p.z, w[0], w[1], w[2], w[3]);
+        const dx = p.x - px, dz = p.z - pz, d = Math.hypot(dx, dz), min = r + w[4];
+        if (d >= min || d === 0) continue;
+        p.x = px + (dx / d) * min;
+        p.z = pz + (dz / d) * min;
+        hit = [dx / d, dz / d];
+        moved = true;
+      }
+      if (!moved) break;
+    }
+    p.x = Math.max(x0 + 3, Math.min(x1 - 3, p.x));
+    p.z = Math.max(z0 + 3, Math.min(z1 - 3, p.z));
+    return hit;
+  }
+
+  // How far you can get from a to b before a wall is in the way, 0 to 1. `over` looks over low walls.
+  function sight(ax, az, bx, bz, over = false) {
+    let best = 1;
+    const dx = bx - ax, dz = bz - az;
+    const seen = new Set();
+    for (let s = 0; s <= 4; s++)
+      for (const w of wallCells.get(key(Math.floor((ax + (dx * s) / 4) / CELL), Math.floor((az + (dz * s) / 4) / CELL))) ?? []) {
+        if (w[4] || (over && w[5]) || seen.has(w)) continue;
+        seen.add(w);
+        const ex = w[2] - w[0], ez = w[3] - w[1], det = dx * ez - dz * ex;
+        if (!det) continue;
+        const t = ((w[0] - ax) * ez - (w[1] - az) * ex) / det, u = ((w[0] - ax) * dz - (w[1] - az) * dx) / det;
+        if (t > 0 && t < best && u >= 0 && u <= 1) best = t;
+      }
+    return best;
+  }
+
+  // Take one step, sliding along walls. A step that would cross a wall or end up wedged in a gap is undone.
+  function move(p, dx, dz, r) {
+    const { x, z } = p;
+    p.x += dx;
+    p.z += dz;
+    const hit = collide(p, r);
+    if (!hit) return null;
+    const check = { x: p.x, z: p.z };
+    collide(check, r);
+    if (Math.hypot(check.x - p.x, check.z - p.z) > 0.02 || sight(x, z, p.x, p.z) < 1) { p.x = x; p.z = z; }
+    return hit;
+  }
+
+  return { buildings, roads, water, islands, grass: map.grass.map(points), rail, trees, landmarks, names: map.names,
+    bounds: [x0, z0, x1, z1], bridge: { ...BRIDGE, length: bl, dir: bd }, addPost, collide, move, nearestRoad, sight, groundY };
+}
