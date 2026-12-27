@@ -1,4 +1,4 @@
-"""Models two everyday Hanoi motorbikes: a scooter and a step-through. Each is saved in three versions, for near, far and very far away.
+"""Models two everyday Hanoi motorbikes, a small car, a people carrier, a cyclo and the king's statue, saved in versions for near, far and very far away.
 Run: blender -b --factory-startup -P make_bikes.py -- <output folder> [preview.png]
 Every corner stores position, normal, colour and a finish: 0 matt, 1 glossy paint (takes each bike's own colour), 2 metal, 3 lamp."""
 import bpy, sys, math, os, json
@@ -116,11 +116,95 @@ def helmet():  # the half helmet nearly every rider in Hanoi wears; stands on th
     o = mesh(v, f, BODY); o.modifiers.new('t', 'SOLIDIFY').thickness = .012; panel([(.1, .15, .1, .03), (.105, .19, .12, .0), (.1, .215, .13, -.02)], BLACK, .005)
     for s in (-1, 1): tube([(s * .122, 0, -.02), (s * .1, .02, -.12), (s * .03, .05, -.17)], .006, BLACK, 5)
 
-def export(name, build, targets):
+def vehicle(stations, wheels, R):
+    """A car body from cross-sections, front to back: (forward, half width, underside, shoulder, top, half width of the top). Between the shoulders and a high roof there is glass."""
+    v, f, which = [], [], []
+    for y, w, zb, belt, top, tw in stations:
+        half = [(w * .88, zb), (w, zb + .13), (w + .012, (zb + belt) / 2 + .04), (w - .015, belt), (tw + .05, top - .07), (tw * .8, top)]
+        v += [(x, y, z) for x, z in half] + [(-x, y, z) for x, z in half[::-1]]
+    n = 12; tall = [s[4] - s[3] > .3 for s in stations]
+    for j in range(len(stations) - 1):
+        for i in range(n):
+            f.append((j * n + i, (j + 1) * n + i, (j + 1) * n + (i + 1) % n, j * n + (i + 1) % n)); side = i in (3, 7); over = i in (4, 5, 6)
+            which.append(1 if (side and (tall[j] or tall[j + 1])) or (over and tall[j] != tall[j + 1]) else 0)
+    f += [tuple(range(n)), tuple(range(len(v) - n, len(v)))[::-1]]; which += [0, 0]
+    o = mesh(v, f, BODY); o.data.materials.append(mat('#59666f', METAL)); o.data.polygons.foreach_set('material_index', which)
+    s = o.modifiers.new('s', 'SUBSURF'); s.levels = 2
+    front, back = stations[0], stations[-1]; wide = max(s[1] for s in stations)
+    for y in wheels:
+        for q in (-1, 1):
+            x = q * (wide - .005); turned([(0, 0), (R * 1.2, 0), (R * 1.22, -q * .05)], BLACK, (x, y, R), 28)
+            turned([(R * .66, q * .0), (R * .7, q * .03), (R * .96, q * .03), (R, 0), (R, -q * .16)], RUBBER, (x + q * .005, y, R), 28); turned([(0, q * .02), (R * .16, q * .022), (R * .5, q * .008), (R * .68, q * .026)], ALLOY, (x + q * .005, y, R), 20)
+            for k in range(5): a = k / 5 * math.tau; tube([(x + q * .03, y + math.cos(a) * R * .62, R + math.sin(a) * R * .62), (x + q * .034, y, R)], .022, CHROME, 5)
+    roofed = [s for s in stations if s[4] - s[3] > .3]; mid = (roofed[0][0] + roofed[-1][0]) / 2
+    for q in (-1, 1):
+        for y in (mid + .02, roofed[0][0] + .42, roofed[-1][0] - .1): tube([(q * (wide + .004), y, .42), (q * (wide + .014), y, .72), (q * (wide - .012), y, roofed[0][3] - .03)], .005, BLACK, 4)  # doors
+        tube([(q * (wide - .03), mid + .02, roofed[0][3] - .02), (q * (roofed[1][5] + .07), mid - .03, roofed[1][4] - .17)], .032, BLACK, 5)  # the pillar between the doors
+        tube([(q * (wide - .015), roofed[0][0] + .5, roofed[0][3] + .005), (q * (wide - .015), roofed[-1][0] - .1, roofed[-1][3] + .005)], .012, CHROME, 5)
+        for y in (mid + .16, mid - .62): box((q * (wide + .014), y, roofed[0][3] - .11), (.02, .15, .025), CHROME, .005)
+        loft([(roofed[0][0] + .60, roofed[0][3] + .05, .075, .06), (roofed[0][0] + .5, roofed[0][3] + .05, .085, .07)], BODY, 10, 3); mv(q * (wide + .1))
+        loft([(front[0] - .20, front[3] + .02, .15, .075), (front[0] - .06, front[3], .15, .065), (front[0] - .01, front[3] - .01, .11, .045)], ('#eef3f6', LAMP), 12, 3); mv(q * (front[1] - .16))
+        loft([(back[0] + .14, back[3] - .05, .1, .1), (back[0] + .01, back[3] - .05, .1, .1), (back[0] - .015, back[3] - .05, .07, .07)], ('#b81614', LAMP), 12, 3); mv(q * (back[1] - .1))
+    box((0, front[0] - .01, front[3] - .02), (.62, .05, .11), BLACK, .01); box((0, front[0], .36), (1.0, .06, .13), BLACK, .02); box((0, front[0] + .028, front[3] - .02), (.16, .01, .07), CHROME, .01); box((0, back[0], .36), (1.2, .06, .14), BLACK, .02)
+    for y in (front[0] + .035, back[0] - .035): box((0, y, .5), (.44, .012, .1), ('#eef0ee', MATT), .002); box((0, y + math.copysign(.007, y), .5), (.36, .004, .055), BLACK, 0)
+    tube([(-.35, roofed[0][0] + .60, roofed[0][3] + .1), (.1, roofed[0][0] + .55, roofed[0][3] + .12)], .01, BLACK, 4)
+def car(): vehicle([(1.86, .62, .26, .62, .68, .52), (1.78, .76, .2, .70, .76, .62), (1.25, .8, .18, .82, .9, .68), (.92, .81, .18, .88, .95, .7), (.18, .815, .18, .92, 1.46, .56), (-.55, .815, .18, .94, 1.53, .57), (-1.3, .81, .18, .97, 1.47, .54), (-1.68, .78, .2, .98, 1.05, .62), (-1.8, .68, .27, .9, .95, .56)], (1.2, -1.2), .29)
+def carrier(): vehicle([(2.3, .7, .3, .74, .82, .6), (2.2, .86, .24, .84, .92, .72), (1.55, .9, .22, .98, 1.07, .78), (1.2, .91, .22, 1.03, 1.12, .8), (.5, .915, .22, 1.06, 1.68, .66), (-.6, .915, .22, 1.07, 1.77, .67), (-1.85, .91, .22, 1.08, 1.7, .64), (-2.15, .88, .25, 1.09, 1.18, .72), (-2.25, .8, .32, .98, 1.05, .66)], (1.42, -1.4), .345)
+RED, GOLD = ('#a51d1f', MATT), ('#d9a93a', METAL)
+def cyclo():  # three wheels: the passenger sits in front, the driver pedals behind
+    for x in (-.47, .47):
+        before = set(bpy.context.collection.objects); wheel(.62, .33, .045, 24, False)
+        for o in set(bpy.context.collection.objects) - before: o.location.x = x
+    wheel(-.98, .33, .045, 24, False)
+    tube([(-.47, .62, .33), (.47, .62, .33)], .018, CHROME)
+    for s in (-1, 1):
+        tube([(s * .33, .95, .3), (s * .34, .5, .42), (s * .33, .1, .5), (s * .3, .02, 1.0)], .02, CHROME); tube([(s * .52, .3, .5), (s * .52, .62, .72), (s * .52, .95, .5)], .012, CHROME); panel([(.09, .34, .3, .62), (.09, .62, .62, .72), (.09, .92, .96, .6)], RED); mv(s * .47)
+        tube([(s * .36, .12, .72), (s * .4, .3, .8), (s * .39, .68, .76)], .022, CHROME); tube([(s * .03, -.98, .33), (s * .03, -.5, .52)], .014, BLACK); tube([(0, -.55, .92), (s * .05, -.98, .33)], .013, BLACK)
+        for k in range(4): a = .35 + k * .5; tube([(s * .39, .16, .95), (s * .39, .16 + math.cos(a + 1.1) * -.02 + math.sin(a) * .62 - .1, .98 + math.cos(a) * .62)], .008, CHROME, 5)
+    box((0, .38, .5), (.68, .56, .12), RED, .04); box((0, .1, .78), (.66, .1, .5), RED, .04, -.16); box((0, .86, .3), (.62, .3, .03), ('#7c5a38', MATT), .005)
+    v, f = [], []; rows = 11
+    for k in range(rows):  # folding hood
+        a = -.75 + k / (rows - 1) * 1.95
+        for i in range(9): u = i / 8 * 2 - 1; v.append((u * .42, .06 + math.sin(a) * .62 + .08, 1.0 + math.cos(a) * (.62 - .07 * abs(u) ** 3) + (.016 if k % 3 == 0 else 0)))
+    for k in range(rows - 1):
+        for i in range(8): q = k * 9 + i; f.append((q, q + 1, q + 10, q + 9))
+    o = mesh(v, f, RED); o.modifiers.new('t', 'SOLIDIFY').thickness = .014; e = v[-9:]; tube([(p[0], p[1], p[2] - .03) for p in e], .022, GOLD, 5)
+    tube([(0, -.35, .33), (0, -.5, .62), (0, -.58, .93)], .02, BLACK); tube([(0, .05, .48), (0, -.35, .33), (0, -.98, .33)], .022, BLACK); loft([(-.44, .97, .05, .03), (-.6, .98, .1, .04), (-.72, .99, .09, .03)], SEAT, 14); tube([(-.36, -.04, 1.03), (.36, -.04, 1.03)], .02, CHROME)
+    turned([(0, .02), (.1, .02), (.1, .03), (0, .03)], CHROME, (.05, -.35, .33), 16)
+    for s in (-1, 1): tube([(s * .05, -.35, .33), (s * .09, -.35 + s * .14, .33 + s * .05), (s * .19, -.35 + s * .14, .33 + s * .05)], .012, BLACK, 5)
+def upright(rows, m, n=40, folds=0, sub=0):
+    """A standing body through level cross-sections: (up, sideways, forward, half width, half depth, how deep its folds are)."""
+    v, f = [], []
+    for z, x, y, w, d, *k in rows:
+        k = k[0] if k else 0
+        for i in range(n): a = i / n * math.tau; r = 1 + k * (math.sin(a * folds + z * .5) * .6 + math.sin(a * folds * 1.7 + 2) * .4); v.append((x + math.cos(a) * w * r, y + math.sin(a) * d * r, z))
+    for j in range(len(rows) - 1):
+        for i in range(n): f.append((j * n + i, j * n + (i + 1) % n, (j + 1) * n + (i + 1) % n, (j + 1) * n + i))
+    f += [tuple(range(n))[::-1], tuple(range((len(rows) - 1) * n, len(rows) * n))]; return mesh(v, f, m, sub=sub)
+def king():  # Lý Thái Tổ: long robe, wide sleeves, flat crown, a scroll in the right hand. Six metres of bronze.
+    B, D, L = ('#6d5230', METAL), ('#553f24', METAL), ('#84663c', METAL)
+    upright([(0, 0, 0, 1.12, .9, .09), (.12, 0, 0, 1.1, .88, .09), (.9, 0, 0, .95, .74, .08), (1.9, 0, 0, .82, .62, .06), (2.7, 0, 0, .76, .56, .035), (3.05, 0, .01, .74, .54, .01)], B, 56, 13)
+    upright([(3.0, 0, .01, .77, .57), (3.1, 0, .01, .79, .59), (3.24, 0, .01, .77, .57)], L); upright([(3.2, 0, 0, .74, .54), (3.7, 0, .02, .82, .57), (4.2, 0, .02, .9, .55), (4.5, 0, 0, .84, .46), (4.68, 0, 0, .5, .34), (4.78, 0, .03, .26, .25)], B)
+    loft([(.56, 1.75, .28, 1.2), (.68, 1.75, .27, 1.18)], L, 20, 6); box((0, .7, 1.05), (.3, .04, .3), D, .02, .78)  # apron down the front
+    for s in (-1, 1): panel([(.2, -.02, -.02, 4.55), (.3, .12, .02, 3.6), (.34, .16, .02, 2.4), (.4, .26, .06, .8), (.44, .34, .1, .15)], D, .06); mv(s * .62); bpy.context.collection.objects[-1].location.y = .42
+    upright([(4.7, 0, .06, .2, .2), (4.95, 0, .07, .19, .2)], B, 20)
+    upright([(4.86, 0, .12, .16, .16), (4.98, 0, .1, .25, .27), (5.15, 0, .09, .3, .33), (5.35, 0, .07, .31, .35), (5.55, 0, .05, .3, .34), (5.68, 0, .04, .24, .28)], B, 28)  # head
+    loft([(.36, 5.2, .05, .11), (.46, 5.15, .045, .06)], B, 10); upright([(4.42, 0, .42, .03, .03), (4.7, 0, .42, .1, .06), (4.95, 0, .4, .17, .1), (5.05, 0, .36, .19, .1)], D, 16, 7)  # nose and beard
+    for s in (-1, 1): loft([(.02, 5.22, .04, .1), (.14, 5.22, .04, .11)], B, 10); mv(s * .32); box((s * .13, .41, 5.3), (.12, .03, .035), D, .01); box((s * .13, .43, 5.39), (.17, .05, .03), D, .01)
+    upright([(5.45, 0, .05, .33, .37), (5.62, 0, .05, .33, .37), (5.8, 0, .04, .3, .33), (5.86, 0, .04, .26, .28)], L, 28); box((0, .07, 5.93), (.66, 1.05, .08), D, .02, -.12)
+    for x in (-.24, -.12, 0, .12, .24): tube([(x, .57, 5.86), (x, .58, 5.62)], .022, L, 5)
+    # sleeves: tubes that widen to a hanging cuff
+    tube([(.8, 0, 4.35), (1.08, .12, 3.8), (1.02, .55, 3.5), (.86, .82, 3.62)], [.33, .33, .34, .36], B, 18); loft([(.36, 3.05, .13, .62), (.62, 3.0, .15, .72), (.84, 3.15, .13, .55)], B, 18, 2.4); mv(.98)
+    tube([(-.8, 0, 4.35), (-1.12, .06, 3.7), (-1.2, .32, 3.1), (-1.22, .58, 2.95)], [.33, .33, .34, .36], B, 18); loft([(.1, 2.6, .13, .55), (.4, 2.45, .15, .65), (.6, 2.55, .13, .5)], B, 18, 2.4); mv(-1.2)
+    loft([(.8, 3.78, .12, .13), (1.0, 3.92, .13, .13), (1.1, 4.0, .1, .1)], L, 12); mv(.84); tube([(.92, .95, 3.62), (.8, 1.1, 4.62)], .1, L, 12); loft([(.6, 2.94, .11, .06), (.86, 2.98, .13, .05), (1.06, 3.04, .1, .035)], L, 12); mv(-1.22)
+    for s in (-1, 1): loft([(.5, .1, .2, .14), (.95, .1, .22, .15), (1.12, .16, .16, .12)], D, 14); mv(s * .36)
+    upright([(-.12, 0, .1, 1.25, 1.15), (.0, 0, .1, 1.25, 1.15)], D, 32)
+
+def export(name, build, targets, reach=1.3):
     for o in list(bpy.data.objects): bpy.data.objects.remove(o)
     build(); dg = bpy.context.evaluated_depsgraph_get(); V, F, M, off = [], [], [], 0
     for o in list(bpy.context.collection.objects):
-        e = o.evaluated_get(dg); m = e.to_mesh(); m.transform(o.matrix_world); c, k = o.data.materials[0].name.split('|'); V += [tuple(v.co) for v in m.vertices]; F += [[off + i for i in p.vertices] for p in m.polygons]; M += [o.data.materials[0].name] * len(m.polygons); off += len(m.vertices)
+        e = o.evaluated_get(dg); m = e.to_mesh(); m.transform(o.matrix_world); V += [tuple(v.co) for v in m.vertices]; F += [[off + i for i in p.vertices] for p in m.polygons]; M += [o.data.materials[p.material_index].name for p in m.polygons]; off += len(m.vertices)
     out = {}
     for tag, target in targets.items():
         for o in list(bpy.data.objects): bpy.data.objects.remove(o)
@@ -134,16 +218,19 @@ def export(name, build, targets):
                 i = e.loops[li].vertex_index
                 if (i, n) not in look: q = e.vertices[i]; look[i, n] = len(rows); rows.append((-q.co.x, q.co.z, q.co.y, -q.normal.x, q.normal.z, q.normal.y, *lin(c), int(k)))
                 idx.append(look[i, n])
-        a = np.array(rows); b = np.concatenate([np.round(a[:, :3] / 1.3 * 32767), np.zeros((len(a), 1))], 1).astype('i2').tobytes() + np.concatenate([np.round(a[:, 3:6] * 127), np.zeros((len(a), 1))], 1).astype('i1').tobytes() + np.concatenate([np.round(np.sqrt(a[:, 6:9]) * 255), a[:, 9:] * 80], 1).astype('u1').tobytes() + np.array(idx, 'u2').tobytes()
-        open(f'{OUT}/{name}{tag}.bin', 'wb').write(b); out[name + tag] = dict(vertices=len(a), triangles=len(idx) // 3); print(name + tag, out[name + tag], 'of', tris, flush=True)
+        a = np.array(rows); b = np.concatenate([np.round(a[:, :3] / reach * 32767), np.zeros((len(a), 1))], 1).astype('i2').tobytes() + np.concatenate([np.round(a[:, 3:6] * 127), np.zeros((len(a), 1))], 1).astype('i1').tobytes() + np.concatenate([np.round(np.sqrt(a[:, 6:9]) * 255), a[:, 9:] * 80], 1).astype('u1').tobytes() + np.array(idx, 'u2').tobytes()
+        open(f'{OUT}/{name}{tag}.bin', 'wb').write(b); out[name + tag] = dict(vertices=len(a), triangles=len(idx) // 3, reach=reach); print(name + tag, out[name + tag], 'of', tris, flush=True)
     return out
 os.makedirs(OUT, exist_ok=True); info = {}
-for name, build, t in (('scooter', scooter, {'': 5200, 'far': 700, 'tiny': 170}), ('stepthrough', stepthrough, {'': 5600, 'far': 700, 'tiny': 170}), ('helmet', helmet, {'': 420})): info |= export(name, build, t)
+for name, build, *t in (('scooter', scooter, {'': 5200, 'far': 700, 'tiny': 170}), ('stepthrough', stepthrough, {'': 5600, 'far': 700, 'tiny': 170}), ('helmet', helmet, {'': 420}),
+                       ('car', car, {'': 5200, 'far': 900, 'tiny': 260}, 2.6), ('carrier', carrier, {'': 5200, 'far': 900, 'tiny': 260}, 2.6), ('cyclo', cyclo, {'': 5200, 'far': 900, 'tiny': 260}, 2), ('king', king, {'': 9000}, 6.2)):
+    info |= export(name, build, *t)
 json.dump(info, open(f'{OUT}/bikes.json', 'w'))
 if PREVIEW:
     for o in list(bpy.data.objects): bpy.data.objects.remove(o)
-    s = bpy.context.scene; scooter(); a = list(bpy.context.collection.objects)
-    for o in a: o.location.y += 0
-    stepthrough(); [setattr(o.location, 'y', o.location.y - 2.2) for o in bpy.context.collection.objects if o not in a]
-    c = bpy.data.objects.new('c', bpy.data.cameras.new('c')); s.collection.objects.link(c); c.location = (4.4, 2.2, 1.7); c.rotation_euler = (math.radians(77), 0, math.radians(127)); c.data.lens = 42; s.camera = c; l = bpy.data.objects.new('l', bpy.data.lights.new('l', 'SUN')); l.data.energy = 3; l.rotation_euler = (.7, .5, 0); s.collection.objects.link(l)
-    s.world = bpy.data.worlds.new('w'); s.world.use_nodes = True; s.world.node_tree.nodes['Background'].inputs[0].default_value = (.7, .8, .9, 1); s.render.engine = 'CYCLES'; s.cycles.samples = 40; s.render.resolution_x, s.render.resolution_y = 1400, 700; s.view_settings.view_transform = 'Standard'; s.render.filepath = PREVIEW[0]; bpy.ops.render.render(write_still=True)
+    s = bpy.context.scene; seen = set()
+    for build, x, y in ((scooter, -4.6, 1), (stepthrough, -3.4, 1), (cyclo, -1.7, 1), (car, .6, .6), (carrier, 3.1, .4), (king, 7.4, -1)):
+        build(); new = [o for o in bpy.context.collection.objects if o not in seen]; seen |= set(new)
+        for o in new: o.location.x += x; o.location.y += y
+    c = bpy.data.objects.new('c', bpy.data.cameras.new('c')); s.collection.objects.link(c); c.location = (-4.5, 13, 4.2); c.rotation_euler = (math.radians(80), 0, math.radians(203)); c.data.lens = 34; s.camera = c; l = bpy.data.objects.new('l', bpy.data.lights.new('l', 'SUN')); l.data.energy = 3; l.rotation_euler = (-.7, -.5, 0); s.collection.objects.link(l)
+    s.world = bpy.data.worlds.new('w'); s.world.use_nodes = True; s.world.node_tree.nodes['Background'].inputs[0].default_value = (.7, .8, .9, 1); s.render.engine = 'CYCLES'; s.cycles.samples = 24; s.render.resolution_x, s.render.resolution_y = 1700, 850; s.view_settings.view_transform = 'Standard'; s.render.filepath = PREVIEW[0]; bpy.ops.render.render(write_still=True)

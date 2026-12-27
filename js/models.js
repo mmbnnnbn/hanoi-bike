@@ -1,15 +1,15 @@
 // Things built from simple shapes: the bicycle, motorbikes, trees, food stalls and landmarks.
 // Every model faces +z, stands on y = 0 and is measured in metres.
 import * as THREE from 'three';
-import { treePicture, weathered } from './textures.js';
-import { BRIDGE, GATE, hash } from './world.js';
+import { treePicture } from './textures.js';
+import { hash } from './world.js';
 
 export const paint = new THREE.MeshLambertMaterial({ vertexColors: true });
 
-const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
-const tube = (r1, r2, h, n = 8) => new THREE.CylinderGeometry(r1, r2, h, n);
-const ball = (r, n = 8) => new THREE.SphereGeometry(r, n, Math.max(4, n - 2));
-const ring = (r, t, n = 18) => new THREE.TorusGeometry(r, t, n > 12 ? 6 : 4, n).rotateY(Math.PI / 2); // a wheel, rolling along z
+export const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+export const tube = (r1, r2, h, n = 8) => new THREE.CylinderGeometry(r1, r2, h, n);
+export const ball = (r, n = 8) => new THREE.SphereGeometry(r, n, Math.max(4, n - 2));
+export const ring = (r, t, n = 18) => new THREE.TorusGeometry(r, t, n > 12 ? 6 : 4, n).rotateY(Math.PI / 2); // a wheel, rolling along z
 
 // Join coloured parts into one shape. A part is [shape, colour, position, rotation?].
 export function join(parts) {
@@ -30,7 +30,7 @@ export function join(parts) {
   return out;
 }
 // A straight rod between two points, as a part for join().
-function rod(a, b, r, colour, n = 6) {
+export function rod(a, b, r, colour, n = 6) {
   const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), len = d.length();
   const g = tube(r, r, len, n).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()));
   return [g, colour, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]];
@@ -89,183 +89,37 @@ let leaves;
 export function leafy() {
   if (leaves) return leaves;
   leaves = new THREE.MeshLambertMaterial({ vertexColors: true, map: treePicture(), alphaTest: 0.4, side: THREE.DoubleSide });
-  leaves.onBeforeCompile = (s) => { // light both sides of a leaf the same, let some light through, and hide leaves seen from their thin edge
+  leaves.wind = { value: 0 };
+  leaves.onBeforeCompile = (s) => { s.uniforms.wind = leaves.wind; // the crown moves in the wind; light both sides of a leaf the same, let some light through, and hide leaves seen from their thin edge
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float wind;').replace('#include <begin_vertex>', `#include <begin_vertex>
+      if (uv.x < .5) { vec3 root = instanceMatrix[3].xyz; float gust = .6 + .4 * sin(wind * .5 + root.x * .03); transformed += gust * vec3(sin(wind * 1.7 + root.z + position.y * 1.3), .5 * sin(wind * 2.3 + root.x + position.x * 2.1), cos(wind * 1.5 + root.x + position.z * 1.7)) * .11; }`);
     s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'))
       .replace('#include <emissivemap_fragment>', 'if (vMapUv.x < .5) { if (abs(dot(normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))), normalize(vViewPosition))) < .3) discard; totalEmissiveRadiance += diffuseColor.rgb * vec3(.2, .22, .06); }');
   };
   return leaves;
 }
 
-// A hipped roof whose corners sweep upwards, as on temples and communal houses.
-function sweptRoof(w, d, h, colour = '#8f4a34') {
-  const g = new THREE.PlaneGeometry(2, 2, 12, 12).rotateX(-Math.PI / 2), p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const u = p.getX(i), v = p.getZ(i), edge = Math.max(Math.abs(u), Math.abs(v));
-    p.setXYZ(i, (u * w) / 2, h * (1 - edge) ** 1.3 + 0.16 * h + 0.45 * h * (u * v) ** 6, (v * d) / 2);
+// A lakeside bench, facing +z.
+export const bench = () => join([[box(1.7, 0.07, 0.42), '#8d8a82', [0, 0.36, 0]], [box(1.7, 0.42, 0.06), '#97948b', [0, 0.68, -0.22], [-0.16, 0, 0]], ...[-0.68, 0.68].flatMap((x) => [[box(0.12, 0.34, 0.38), '#7d7a72', [x, 0.17, 0]], [box(0.08, 0.5, 0.07), '#7d7a72', [x, 0.56, -0.24]]])]);
+// Balloons on strings for the children by the lake, and a bicycle loaded with flowers.
+export const balloons = () => join(Array.from({ length: 22 }, (_, i) => { const a = i * 2.4, r = 0.17 * Math.sqrt(i), x = Math.cos(a) * r, z = Math.sin(a) * r, y = 2.75 - r * r * 0.5 + (i % 3) * 0.12; return [[new THREE.SphereGeometry(0.17, 7, 6).scale(1, 1.15, 1), ['#e23b4e', '#f3c331', '#3f8fd8', '#ef7fb2', '#63b558', '#f4f2ea', '#8b5cc0'][i % 7], [x, y, z]], rod([x, y - 0.16, z], [0, 1.15, 0], 0.004, '#d8d6cf', 3)]; }).flat());
+export function flowerBike() {
+  const steel = '#3a4148', parts = [-0.55, 0.55].flatMap((z) => [[ring(0.33, 0.02, 20), '#1b1b1b', [0, 0.33, z]], rod([0, 0.33, z], [0, 0.86, z * 0.75], 0.016, steel)]);
+  parts.push(rod([0, 0.86, -0.41], [0, 0.34, 0], 0.016, steel), rod([0, 0.86, 0.41], [0, 0.34, 0], 0.016, steel), rod([-0.28, 1.02, 0.34], [0.28, 1.02, 0.34], 0.013, steel), [box(0.18, 0.06, 0.26), '#33241b', [0, 0.92, -0.2]]);
+  for (const [x, y, z] of [[-0.36, 0.72, -0.62], [0.36, 0.72, -0.62], [0, 1.0, -0.66]]) {
+    parts.push([tube(0.27, 0.2, 0.42, 9), '#b98f53', [x, y - 0.25, z]]);
+    for (let i = 0; i < 16; i++) { const a = i * 2.4, r = 0.07 * Math.sqrt(i); parts.push([ball(0.075, 5), [['#e2557c', '#f4f0e6'], ['#f0c541', '#ef8a2c'], ['#d22f3d', '#f3a9c0']][(x > 0) + 2 * (x === 0)][i % 2], [x + Math.cos(a) * r, y + 0.13 - r * r, z + Math.sin(a) * r]]); }
+    parts.push([ball(0.24, 7), '#4c7434', [x, y - 0.04, z]]);
   }
-  g.computeVertexNormals();
-  const under = g.clone().index.array.slice().reverse(); // the same surface seen from below
-  const both = new THREE.BufferGeometry().setAttribute('position', p.clone());
-  both.setIndex([...g.index.array, ...under]);
-  const flat = both.toNonIndexed();
-  flat.computeVertexNormals();
-  flat.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: flat.attributes.position.count }, () => new THREE.Color(colour).toArray()).flat(), 3));
-  return flat;
+  return join(parts);
 }
-const gable = (w, d, h) => { // a plain pitched roof with its ridge along z
-  const s = new THREE.Shape([new THREE.Vector2(-w / 2, 0), new THREE.Vector2(w / 2, 0), new THREE.Vector2(0, h)]);
-  return new THREE.ExtrudeGeometry(s, { depth: d, bevelEnabled: false }).translate(0, 0, -d / 2);
+// The soup pot of a street kitchen, on its coal stove.
+export const pot = () => join([[tube(0.2, 0.17, 0.3, 10), '#8a5a3e', [0, 0.15, 0]], [tube(0.25, 0.23, 0.42, 14), '#b9bec1', [0, 0.5, 0]], [tube(0.23, 0.23, 0.02, 14), '#8f5a2e', [0, 0.71, 0]], [new THREE.TorusGeometry(0.25, 0.014, 4, 14).rotateX(Math.PI / 2), '#d5d9dc', [0, 0.72, 0]], rod([0.1, 0.7, 0], [0.32, 0.98, 0.05], 0.012, '#d5d9dc')]);
+
+export const streetLamp = () => { // green iron, two lanterns
+  const iron = '#1f3d33', arm = (s) => [rod([0, 4.2, 0], [0.55 * s, 4.45, 0], 0.03, iron), [tube(0.17, 0.09, 0.42, 6), '#fff4d8', [0.55 * s, 4.2, 0]], [new THREE.ConeGeometry(0.22, 0.2, 6), iron, [0.55 * s, 4.52, 0]]];
+  return join([[tube(0.16, 0.24, 0.8), iron, [0, 0.4, 0]], [tube(0.05, 0.08, 3.7), iron, [0, 2.6, 0]], [ball(0.09, 6), iron, [0, 4.5, 0]], ...arm(1), ...arm(-1)]);
 };
-const arch = (w, h, d) => {
-  const s = new THREE.Shape().moveTo(-w / 2, 0).lineTo(w / 2, 0).lineTo(w / 2, h - w / 2).absarc(0, h - w / 2, w / 2, 0, Math.PI, false);
-  return new THREE.ExtrudeGeometry(s, { depth: d, bevelEnabled: false, curveSegments: 8 }).translate(0, 0, -d / 2);
-};
-
-function turtleTower() {
-  const c = '#c2b697', dark = '#3a3a34', parts = [[box(8, 0.8, 9.5), '#8c8a78', [0, 0.2, 0]]];
-  for (const [w, d, y, h, n] of [[5.2, 6.8, 0.6, 3, 3], [4.2, 5.4, 3.6, 2.5, 3], [2.9, 3.4, 6.1, 1.9, 1]]) {
-    parts.push([box(w, h, d), c, [0, y + h / 2, 0]], [box(w + 0.5, 0.22, d + 0.5), '#a59a7d', [0, y + h, 0]]);
-    for (let i = 0; i < n; i++) {
-      const z = (i - (n - 1) / 2) * 1.75;
-      parts.push([arch(1, h * 0.72, w + 0.06), dark, [0, y + 0.1, z], [0, Math.PI / 2, 0]]);
-      if (i < Math.max(1, n - 1)) parts.push([arch(1, h * 0.72, d + 0.06), dark, [n > 1 ? (i - 0.5) * 1.8 : 0, y + 0.1, 0]]);
-    }
-  }
-  parts.push([sweptRoof(3.9, 4.4, 1.7, '#7a7867'), c, [0, 7.8, 0]], [ball(0.22), '#a59a7d', [0, 9.9, 0]]);
-  return join(parts);
-}
-
-function redBridge(length) { // runs along z, from the shore at z = 0
-  const red = '#c9281c', parts = [], n = 22, y = (t) => Math.sin(Math.PI * t) * 1.5;
-  for (let i = 0; i < n; i++) {
-    const t0 = i / n, t1 = (i + 1) / n, z0 = t0 * length, z1 = t1 * length, slope = -Math.atan2(y(t1) - y(t0), z1 - z0);
-    parts.push([box(3.6, 0.14, (z1 - z0) * 1.03), i % 2 ? '#a8483a' : '#b04e3e', [0, (y(t0) + y(t1)) / 2 - 0.07, (z0 + z1) / 2], [slope, 0, 0]]);
-    for (const s of [-1.8, 1.8]) {
-      parts.push(rod([s, y(t0) - 0.1, z0], [s, y(t0) + 1.15, z0], 0.07, red), [ball(0.1, 6), '#e8b23a', [s, y(t0) + 1.2, z0]]);
-      for (const h of [0.4, 0.95]) parts.push(rod([s, y(t0) + h, z0], [s, y(t1) + h, z1], 0.045, red, 5));
-      if (i % 2 === 0) parts.push(rod([s * 0.8, -1, z0], [s * 0.8, y(t0), z0], 0.12, '#8f2018'));
-    }
-  }
-  return join(parts);
-}
-
-const temple = () => join([
-  [box(15, 0.5, 9), '#8f887b', [0, 0.25, 0]], [box(12.6, 3.2, 6.4), '#d9b566', [0, 2, 0]], [sweptRoof(16.5, 10.5, 3.2), '#fff', [0, 3.5, 0]],
-  [box(6, 1.5, 3), '#c99f52', [0, 5.6, 0]], [sweptRoof(8.4, 5, 2), '#fff', [0, 6.2, 0]],
-  ...[-6, -3.6, -1.2, 1.2, 3.6, 6].flatMap((x) => [-3.7, 3.7].map((z) => [tube(0.17, 0.17, 3.2), '#9c2219', [x, 2, z]])),
-  ...[-4.8, -2.4, 0, 2.4, 4.8].map((x) => [box(1.5, 2.4, 6.5), '#6b2016', [x, 1.75, 0]]),
-]);
-
-// Ô Quan Chưởng: brick below, grey stone above, a small open pavilion on top. The way through runs along z.
-function oldGate() {
-  const wall = new THREE.Shape([[-8.7, 0], [8.7, 0], [8.7, 4.7], [-8.7, 4.7]].map((q) => new THREE.Vector2(...q)));
-  const opening = (x, w, h) => { const r = w / 2; wall.holes.push(new THREE.Path().moveTo(x - r, 0).lineTo(x + r, 0).lineTo(x + r, h - r).absarc(x, h - r, r, 0, Math.PI, false)); };
-  opening(0, 4, 4.1); opening(-5.4, 3, 3.2); opening(5.4, 3, 3.2);
-  const bricks = join([[new THREE.ExtrudeGeometry(wall, { depth: 7, bevelEnabled: false, curveSegments: 14 }).translate(0, 0, -3.5), '#94674d']]);
-  const grey = '#8f8a7f', pale = '#a8a294', parts = [], fence = (x0, x1, y, z) => {
-    parts.push([box(x1 - x0, 0.16, 0.36), pale, [(x0 + x1) / 2, y + 0.92, z]], [box(x1 - x0, 0.2, 0.34), grey, [(x0 + x1) / 2, y + 0.1, z]]);
-    for (let x = x0 + 0.2; x < x1; x += 0.42) parts.push([box(0.15, 0.7, 0.2), pale, [x, y + 0.5, z]]);
-    for (const x of [x0, x1]) parts.push([box(0.45, 1.2, 0.45), grey, [x, y + 0.6, z]]);
-  };
-  parts.push([box(17.8, 0.3, 7.5), grey, [0, 4.85, 0]], [box(6.6, 1.5, 7.3), grey, [0, 5.6, 0]], [box(7.1, 0.25, 7.7), pale, [0, 6.45, 0]]);
-  for (const s of [-1, 1]) {
-    fence(-8.6, -3.6, 5, 3.5 * s); fence(3.6, 8.6, 5, 3.5 * s); fence(-3.3, 3.3, 6.55, 3.55 * s);
-    parts.push([box(3, 3.2, 0.3), '#3d2a20', [5.4 * s, 1.6, 0]], [box(2.6, 0.8, 0.12), pale, [0, 5.6, 3.68 * s]], [box(2.3, 0.55, 0.14), '#5d574c', [0, 5.6, 3.69 * s]]);
-    for (const z of [-1, 1]) parts.push([box(0.8, 2.5, 0.8), grey, [1.5 * s, 7.8, 1.2 * z]]);
-    for (const x of [-8.2, -3.9, 3.9, 8.2]) parts.push(rod([x, 6.1, 3.5 * s], [x, 7.9, 3.5 * s], 0.03, '#6b5a40'), [box(0.05, 0.9, 0.55), '#d3201a', [x, 7.35, 3.5 * s + 0.3], [0.12, 0, 0]]);
-  }
-  parts.push([box(4, 0.45, 3.4), grey, [0, 9.1, 0]], [sweptRoof(5.6, 4.8, 1.3, '#5f5c55'), '#fff', [0, 9.25, 0]]);
-  return [bricks, join(parts)];
-}
-
-function cathedralFront() { // the west front with its twin towers; z = 0 is the front wall
-  const stone = '#8b877d', trim = '#a9a496', dark = '#24282d', parts = [];
-  for (const s of [-1, 1]) {
-    parts.push([box(6, 31, 6), stone, [7.2 * s, 15.5, -3]], [box(6.6, 0.5, 6.6), trim, [7.2 * s, 31, -3]]);
-    for (const x of [-2.75, 2.75]) for (const z of [-5.75, -0.25]) parts.push([box(0.9, 29, 0.9), trim, [7.2 * s + x, 14.5, z]]); // buttresses
-    for (let y = 1.2; y < 30; y += 1.2) parts.push([box(6.06, 0.05, 6.06), '#6f6b62', [7.2 * s, y, -3]]); // courses of stone
-    for (const y of [9.5, 16.5, 23.5]) parts.push([box(6.4, 0.45, 6.4), trim, [7.2 * s, y, -3]]);
-    for (const [y, h] of [[1.5, 5.5], [11, 4], [17.8, 4.4], [24.6, 5]]) {
-      parts.push([arch(2.2, h, 6.1), dark, [7.2 * s, y, -3]], [arch(2.2, h, 6.1), dark, [7.2 * s, y, -3], [0, Math.PI / 2, 0]]);
-    }
-    for (const x of [-2.6, 2.6]) for (const z of [-5.6, -0.4]) parts.push([new THREE.ConeGeometry(0.5, 1.6, 4), trim, [7.2 * s + x, 32, z]]);
-  }
-  for (const x of [-2.9, 2.9]) parts.push([arch(1.1, 4.4, 5.1), dark, [x, 10, -3]], [box(0.35, 17, 5.4), trim, [x * 1.38, 8.5, -3]]);
-  for (const [w, h] of [[4.6, 7], [4, 6.5]]) parts.push([arch(w, h, 5.2 + (4.6 - w) * 0.3), w > 4.2 ? trim : dark, [0, 0, -3]]);
-  parts.push([box(8.6, 17, 5), stone, [0, 8.5, -3]], [gable(8.6, 5, 4), stone, [0, 17, -3]], [arch(3.4, 6, 5.5), '#4a3526', [0, 0, -3]],
-    [tube(2.1, 2.1, 5.2, 20), trim, [0, 11.8, -3], [Math.PI / 2, 0, 0]], [tube(1.75, 1.75, 5.3, 20), '#38506b', [0, 11.8, -3], [Math.PI / 2, 0, 0]],
-    [box(0.3, 2.6, 0.3), trim, [0, 22, -3]], [box(1.5, 0.3, 0.3), trim, [0, 22.5, -3]], [gable(17, 50, 7), '#6d5348', [0, 14, -31]]);
-  return join(parts);
-}
-
-function operaFront() { // z = 0 is the front wall
-  const cream = '#f3e3b8', wall = '#e6bd62', slate = '#59656e', parts = [];
-  for (let i = 0; i < 8; i++) {
-    const x = -10.5 + i * 3;
-    parts.push([tube(0.42, 0.48, 7.6, 10), cream, [x, 6.8, 1.6]], [box(1.2, 3, 1.4), cream, [x, 1.5, 1.6]]);
-  }
-  parts.push([box(24, 0.6, 3.4), cream, [0, 3, 1.2]], [box(24.5, 1.5, 3.6), cream, [0, 11.2, 1.1]], [box(26, 0.3, 5), '#cbbf9e', [0, 0.15, 2.5]], [box(27, 0.15, 7), '#cbbf9e', [0, 0.07, 3]],
-    [new THREE.CylinderGeometry(8, 14, 6, 4, 1).rotateY(Math.PI / 4), slate, [0, 17, -14]], [box(16, 3, 14), wall, [0, 15.2, -34]],
-    [new THREE.CylinderGeometry(10, 17, 7, 4, 1).rotateY(Math.PI / 4), slate, [0, 19, -38]]);
-  for (const s of [-1, 1]) parts.push([box(6, 3.4, 6), wall, [14 * s, 15.2, -3]], [new THREE.SphereGeometry(3.4, 14, 7, 0, 7, 0, Math.PI / 2), slate, [14 * s, 16.8, -3]], [tube(0.08, 0.2, 2.6), cream, [14 * s, 21, -3]]);
-  return join(parts);
-}
-
-function marketFront() { // five gables with arched lattice windows and capped pillars; z = 0 is the front wall
-  const cream = '#efe3c4', trim = '#d8c9a4', dark = '#33332f', parts = [], r = 4.3, low = 6.7, rise = 1.1; // the arch: radius, foot, straight part
-  for (let i = -2; i <= 2; i++) {
-    const x = i * 11.4;
-    parts.push([box(11.2, 11, 0.8), cream, [x, 5.5, 0.4]], [gable(11.4, 0.8, 5.5), cream, [x, 11, 0.4]], [box(11.2, 0.25, 1.9), trim, [x, 4.35, 0.9]],
-      [arch(2 * r + 0.9, r + rise + 0.45, 1), trim, [x, low, 0.4]], [arch(2 * r, r + rise, 1.1), dark, [x, low, 0.4]]);
-    for (let a = -3.9; a < 4; a += 0.65) parts.push([box(0.1, rise + Math.sqrt(r * r - a * a), 1.2), cream, [x + a, low + (rise + Math.sqrt(r * r - a * a)) / 2, 0.4]]);
-    for (let h = 0.65; h < r + rise; h += 0.65) parts.push([box(2 * Math.sqrt(r * r - Math.max(0, h - rise) ** 2), 0.1, 1.18), cream, [x, low + h, 0.4]]);
-    for (const a of [-1, 0, 1]) parts.push([box(2.9, 3.8, 1), dark, [x + a * 3.4, 2.1, 0.4]]);
-  }
-  for (let i = -3; i < 3; i++) {
-    const x = i * 11.4 + 5.7;
-    parts.push([box(1.3, 12.4, 1.5), cream, [x, 6.2, 0.5]], [box(1.7, 0.35, 1.9), trim, [x, 12.4, 0.5]], [box(1.1, 1, 1.3), cream, [x, 13, 0.5]], [new THREE.ConeGeometry(1, 0.9, 4).rotateY(Math.PI / 4), trim, [x, 13.9, 0.5]], [box(1.6, 1, 1.8), trim, [x, 0.5, 0.5]]);
-  }
-  return join(parts);
-}
-function nameBoard(text, w, h) {
-  const c = Object.assign(document.createElement('canvas'), { width: 1024, height: Math.round((1024 * h) / w) }), g = c.getContext('2d');
-  g.fillStyle = '#a81d16'; g.fillRect(0, 0, c.width, c.height);
-  g.fillStyle = '#ffe28a'; g.font = `800 ${c.height * 0.66}px Arial`; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillText(text, 512, c.height * 0.54, 980);
-  const map = new THREE.CanvasTexture(c);
-  map.colorSpace = THREE.SRGBColorSpace;
-  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshLambertMaterial({ map }));
-}
-
-const statue = () => join([
-  [tube(3.8, 4, 0.5, 8), '#b3aa9b', [0, 0.25, 0]], [box(3.2, 3.4, 3.2), '#a79c8a', [0, 2.2, 0]], [box(3.7, 0.3, 3.7), '#c2b8a6', [0, 4, 0]],
-  [tube(0.75, 1.25, 4.2, 12), '#5d5a3d', [0, 6.2, 0]], [tube(0.62, 0.8, 1.2, 12), '#686543', [0, 8.6, 0]], [ball(0.46, 10), '#686543', [0, 9.6, 0]], [box(0.8, 0.5, 0.7), '#4f4c33', [0, 10.1, 0]],
-  rod([0.7, 8.8, 0], [1.1, 7.4, 0.6], 0.22, '#5d5a3d'), rod([-0.7, 8.8, 0], [-0.9, 7.2, 0.7], 0.22, '#5d5a3d'),
-]);
-
-export function landmarks(world) {
-  const stone = weathered(false), brick = weathered(true);
-  const place = (shape, x, z, angle, material = stone) => {
-    const m = new THREE.Mesh(shape, material);
-    m.position.set(x, 0, z);
-    m.rotation.y = angle;
-    m.castShadow = m.receiveShadow = true;
-    return m;
-  };
-  const group = new THREE.Group(), market = place(marketFront(), -204.4, -748.8, Math.atan2(-0.917, 0.4)), board = nameBoard('CHỢ ĐỒNG XUÂN', 17, 1.9);
-  board.position.set(0, 5.6, 1.35);
-  market.add(board);
-  group.add(
-    market,
-    place(turtleTower(), 134.3, 370.3, 0),
-    place(redBridge(world.bridge.length), BRIDGE.ax, BRIDGE.az, Math.atan2(world.bridge.dir[0], world.bridge.dir[1])),
-    place(temple(), 144, 53.5, -0.15), ...oldGate().map((shape, i) => place(shape, GATE.x, GATE.z, GATE.angle, i ? stone : brick)),
-    place(cathedralFront(), -196.1, 268.3, Math.atan2(0.861, -0.507)), place(operaFront(), 672.1, 770.5, Math.atan2(-0.963, -0.27)),
-    place(statue(), 363.8, 413.2, -Math.PI / 2),
-  );
-  return group;
-}
-
 // The player's bicycle: a plain city bike with a basket. The rider is added by js/people.js.
 export function bicycle() {
   const mesh = (parts) => { const m = new THREE.Mesh(join(parts), paint); m.castShadow = true; return m; };

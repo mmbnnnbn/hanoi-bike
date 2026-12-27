@@ -1,7 +1,9 @@
 // Turns the plain map into 3D shapes. The city is cut into square blocks so far-away blocks can be skipped.
 import * as THREE from 'three';
-import { BLADE_COUNT, SIGN_GRID, TILE, cityMaterial, signSheet, skyPicture, surface } from './textures.js';
-import { baskets, cafe, landmarks, leafy, paint, tree } from './models.js';
+import { night, BLADE_COUNT, SIGN_GRID, TILE, cityMaterial, signSheet, skyPicture, surface } from './textures.js';
+import { landmarks } from './landmarks.js';
+import { makeGlow, markets } from './market.js';
+import { balloons, baskets, bench, cafe, flowerBike, leafy, paint, pot, streetLamp, tree } from './models.js';
 import { hash } from './world.js';
 
 const BLOCK = 150, FLOOR = 3.4, BAY = 3.6;
@@ -150,7 +152,7 @@ function plant(trim, f, s, o, y, size) { // three crossed pictures of leaves in 
   trim.box(f, s - 0.14, s + 0.14, o - 0.14, o + 0.14, y, y + 0.26, ROOFS[0]);
 }
 
-function house(b, seed, walls, trim, rich, trade) {
+function house(b, seed, walls, trim, rich, trade, seen = () => false) {
   const { ring, flags, levels, open } = b;
   const r = (i) => hash(seed, i), size = Math.abs(THREE.ShapeUtils.area(ring.map(([x, z]) => new THREE.Vector2(x, z))));
   const colour = pick(HOUSES, r(1)), top = levels * FLOOR, big = size > 500, frame = r(7) < 0.7 ? TRIM : colour;
@@ -160,10 +162,11 @@ function house(b, seed, walls, trim, rich, trade) {
   ring.forEach(([ax, az], i) => {
     const [bx, bz] = ring[(i + 1) % ring.length], len = Math.hypot(bx - ax, bz - az), flag = flags[i];
     const n = [(bz - az) / len, -(bx - ax) / len], bays = Math.max(1, Math.round(len / BAY)), wide = len / bays;
-    const front = flag > '1' && len >= 2, bare = flag === '0' || len < 1.4, shops = front && !big && !open;
-    const kind = front && upstairs === TILE.shutters && rich ? TILE.casement : upstairs, base = shops ? FLOOR : y0;
+    const front = flag > '1' && len >= 2, bare = len < 1.4 || (flag === '0' && !(big && levels > 3)), shops = front && !big && !open;
+    const kind = (front || flag === '1') && upstairs === TILE.shutters && rich ? TILE.casement : upstairs, base = shops ? FLOOR : y0;
     if (top > base) walls.quad([[bx, base, bz], [ax, base, az], [ax, top, az], [bx, top, bz]], [n[0], 0, n[1]], colour, 0, base / FLOOR, bays, levels, bare ? TILE.plain : kind, bare ? TILE.plain : kind);
-    if (!front) return;
+    const side = !front && !bare && len > 2.5 && seen((ax + bx) / 2, (az + bz) / 2); // not a shop front, but you can see it from a street
+    if (!front && !side) return;
 
     const a = [(ax - bx) / len, (az - bz) / len], k = (j) => hash(seed * 1.7 + j, i);
     const f = { a, n, at: (s, o, y) => [bx + a[0] * s + n[0] * o, y, bz + a[1] * s + n[1] * o] };
@@ -172,20 +175,26 @@ function house(b, seed, walls, trim, rich, trade) {
     // Edges that make each house stand apart from the next: corner strips, floor ledges, a cornice.
     trim.box(f, 0, len, 0, 0.34, top - 0.12, top + 0.2, frame);
     trim.box(f, 0, len, 0, 0.12, top + 0.2, top + 0.75, colour);
-    if (!big) for (const s of [0, len - 0.2]) trim.box(f, s, s + 0.2, 0, 0.13, FLOOR, top, frame, TILE.concrete, undefined, 'lr');
-    const balcony = !big && (upstairs === TILE.balconyDoors || k(4) < 0.3), partly = k(12) < 0.5 && bays > 1;
-    for (let l = 1; l < levels; l++) {
+    if (!big) for (const s of [0, len - 0.2]) trim.box(f, s, s + 0.2, 0, 0.13, shops ? FLOOR : y0, top, frame, TILE.concrete, undefined, 'lr');
+    else if (kind !== TILE.office) { // the long fronts of offices, schools and villas: a stone foot, flat pillars and a heavy cornice
+      if (!open) trim.box(f, 0, len, 0, 0.16, 0, 0.7, GLOOM, TILE.concrete, undefined, 't');
+      for (let j = 0; j <= bays; j += bays > 5 ? 2 : 1) { const s = Math.min(len - 0.38, Math.max(0, j * wide - 0.19)); trim.box(f, s, s + 0.38, 0, 0.17, y0, top, frame, TILE.concrete, undefined, 'lr'); }
+      trim.box(f, 0, len, 0, 0.5, top + 0.08, top + 0.26, frame);
+    }
+    const balcony = front && !big && (upstairs === TILE.balconyDoors || k(4) < 0.3), partly = k(12) < 0.5 && bays > 1;
+    for (let l = shops || open ? 1 : 0; l < levels; l++) {
       const y = l * FLOOR;
-      if (balcony) {
+      if (balcony && l) {
         const s0 = partly ? wide * 0.15 : 0.12, s1 = partly ? len - wide * 0.15 : len - 0.12, d = 0.85 + k(13) * 0.35;
         trim.box(f, s0, s1, 0, d, y - 0.16, y, TRIM);
         trim.box(f, s0 + 0.04, s1 - 0.04, 0, d - 0.05, y, y + 0.95, k(14) < 0.5 ? TRIM : STEEL, TILE.railing, [0, 0, (s1 - s0) / 1.4, 1], 'lr', TILE.railing);
         trim.box(f, s0, s1, d - 0.1, d, y + 0.93, y + 1.0, TRIM);
         for (let s = s0 + 0.5; rich && s < s1 - 0.4; s += 1.1) if (hash(s + l, seed) < 0.4) plant(trim, f, s, d - 0.3, y, 0.35 + hash(s, seed + l) * 0.35);
-      } else trim.box(f, 0, len, 0, 0.12, y - 0.08, y + 0.08, frame, TILE.concrete, undefined, 'tb');
+      } else if (l) trim.box(f, 0, len, 0, big ? 0.2 : 0.12, y - 0.08, y + 0.08, frame, TILE.concrete, undefined, 'tb');
       if (rich && upstairs !== TILE.office) for (let j = 0; j < bays; j++) windowParts(trim, f, j * wide, wide, y, kind, (q) => hash(seed * 2.3 + j * 13 + l * 31, i * 5 + q), frame);
     }
 
+    if (side) { const s = 0.35 + k(20) * 0.4; trim.box(f, s, s + 0.11, 0, 0.13, y0, top, STEEL, TILE.concrete, undefined, 'lr'); return; } // a drainpipe
     if (shops && k(1) < 0.7) {
       const c = pick(AWNINGS, k(2)), d = 1.1 + k(3) * 0.6, e0 = len * 0.03, e1 = len * 0.97, hi = 2.58, lo = 2.12;
       trim.quad([f.at(e0, d, lo), f.at(e1, d, lo), f.at(e1, 0.05, hi), f.at(e0, 0.05, hi)], [n[0] * 0.35, 0.94, n[1] * 0.35], c, 0, 0, len / 1.6, 1, TILE.awning);
@@ -248,11 +257,11 @@ function flatMesh(tris, material, order, keep = false) {
   m.receiveShadow = true;
   return m;
 }
+const within = ([x, z], ring) => ring.reduce((odd, [ax, az], i) => { const [bx, bz] = ring[(i + 1) % ring.length]; return (az > z) !== (bz > z) && x < ((bx - ax) * (z - az)) / (bz - az) + ax ? !odd : odd; }, false);
 const areas = (rings, holes = []) => {
   const out = [], V = (ring) => ring.map(([x, z]) => new THREE.Vector2(x, z));
-  const inside = ([x, z], ring) => ring.reduce((odd, [ax, az], i) => { const [bx, bz] = ring[(i + 1) % ring.length]; return (az > z) !== (bz > z) && x < ((bx - ax) * (z - az)) / (bz - az) + ax ? !odd : odd; }, false);
   for (const ring of rings) {
-    const cut = holes.filter((h) => inside(h[0], ring)), all = [ring, ...cut].flat();
+    const cut = holes.filter((h) => within(h[0], ring)), all = [ring, ...cut].flat();
     for (const t of THREE.ShapeUtils.triangulateShape(V(ring), cut.map(V))) for (const i of t) out.push(...all[i]);
   }
   return out;
@@ -278,13 +287,16 @@ function* along(line, step, from = step / 2) {
 
 function ground(world, sun, sky) {
   const group = new THREE.Group(), [x0, z0, x1, z1] = world.bounds, far = 900;
-  group.add(flatMesh([x0 - far, z0 - far, x1 + far, z0 - far, x1 + far, z1 + far, x0 - far, z0 - far, x1 + far, z1 + far, x0 - far, z1 + far], surface('paving', 2.6, '#d8cfc2'), -10));
-  group.add(flatMesh(areas(world.grass), surface('grass', 4, '#b9c98f'), -9));
+  group.add(flatMesh([x0 - far, z0 - far, x1 + far, z0 - far, x1 + far, z1 + far, x0 - far, z0 - far, x1 + far, z1 + far, x0 - far, z1 + far], surface('road', 6, '#e4dfd2', 0.8), -10)); // yards and back lots: plain worn concrete
+  const pavements = [];
+  for (const { kind, width, line } of world.roads) if (kind < 2) ribbon(pavements, line, width / 2 + 5); else if (kind === 3) ribbon(pavements, line, 4);
+  group.add(flatMesh(pavements, surface('paving', 2.6, '#cfc8bd'), -9.5));
+  group.add(flatMesh(areas([...world.beyond.woods, ...world.grass]), surface('grass', 4, '#b9c98f'), -9));
 
   const water = flatMesh(areas(world.water, world.islands), new THREE.ShaderMaterial({
-    uniforms: { time: { value: 0 }, photo: { value: skyPicture() }, turn: { value: sky.turn }, sun: { value: sun }, sky: { value: sky.haze }, near: { value: 60 }, far: { value: 600 } },
+    uniforms: { time: { value: 0 }, photo: { value: skyPicture() }, turn: { value: sky.turn }, sun: { value: sun }, sky: { value: sky.haze }, near: { value: 60 }, far: { value: 600 }, night },
     vertexShader: 'varying vec3 p; void main() { p = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
-    fragmentShader: `uniform float time, near, far, turn; uniform sampler2D photo; uniform vec3 sun, sky; varying vec3 p;
+    fragmentShader: `uniform float time, near, far, turn, night; uniform sampler2D photo; uniform vec3 sun, sky; varying vec3 p;
       float wave(vec2 q) { q *= 1.9; return sin(q.x * 1.3 + time) * .5 + sin(q.y * 1.7 - time * 1.2 + q.x * .6) * .5 + sin((q.x + q.y) * 3.1 + time * 1.9) * .25; }
       void main() {
         vec3 eye = cameraPosition - p; float d = length(eye); eye /= d;
@@ -293,6 +305,15 @@ function ground(world, sun, sky) {
         float f = .04 + .5 * pow(1. - max(dot(n, eye), 0.), 3.);
         vec3 up = reflect(-eye, n); up.y = max(up.y, .02); vec3 seen = texture2D(photo, vec2(atan(up.z, up.x) / 6.28319 + turn, asin(up.y) / 1.5708)).rgb;
         vec3 c = mix(vec3(.045, .14, .085), mix(seen, sky, .35) * vec3(.72, .86, .84), f * 1.25) + vec3(1., .85, .6) * pow(max(dot(reflect(-eye, n), sun), 0.), 180.) * 1.4;
+        if (night > 0.) { // black water with the lights of the tower, the bridge and the far bank standing in it
+          vec3 r = reflect(-eye, n); vec2 way = r.xz / max(length(r.xz), .001); float rise = max(r.y, .001) / max(length(r.xz), .001);
+          vec3 lights = vec3(0.); vec2 t = vec2(134.3, 370.3) - p.xz; float go = dot(t, way), off = abs(t.x * way.y - t.y * way.x);
+          if (go > 0.) lights += vec3(1., .6, .2) * smoothstep(3.4, 1.2, off) * smoothstep(9.8, 7.5, go * rise) * .9;
+          vec2 a = vec2(208.2, 50.2) - p.xz, b = vec2(-45.9, -4.5); float det = way.x * b.y - way.y * b.x, s = (a.x * b.y - a.y * b.x) / det, u = (a.x * way.y - a.y * way.x) / det;
+          if (s > 0. && u > 0. && u < 1.) lights += vec3(1., .13, .06) * smoothstep(3.6, 1.5, s * rise) * .9;
+          float spot = atan(way.y, way.x) * 46.; lights += mix(vec3(1., .7, .35), vec3(.9, .3, .25), step(.8, fract(sin(floor(spot) * 91.7) * 437.5))) * step(.45, fract(sin(floor(spot) * 12.9) * 437.5)) * smoothstep(.45, .1, abs(fract(spot) - .5)) * smoothstep(.1, .02, rise) * .5;
+          c = mix(c, vec3(.006, .012, .02) + f * vec3(.03, .035, .06) + lights, night);
+        }
         gl_FragColor = vec4(mix(c, sky, smoothstep(near, far, d) * .55), 1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -301,6 +322,7 @@ function ground(world, sun, sky) {
   group.add(water);
 
   const lanes = [], paths = [], tar = [], lines = [];
+  for (const { width, line } of world.beyond.roads) ribbon(tar, line, width / 2);
   for (const { kind, width, oneway, line } of world.roads) {
     if (kind === 3) ribbon(paths, line, width / 2);
     else if (kind === 2) ribbon(lanes, line, width / 2);
@@ -342,7 +364,7 @@ function copies(shape, spots, shadow = true, material = paint) {
 }
 
 export function buildCity(world, sun, sky, rich, lush) { // rich: everything that sticks out of a wall; lush: finer trees close by
-  const scene = new THREE.Group(), blocks = new Map(), material = cityMaterial();
+  const scene = new THREE.Group(), blocks = new Map(), material = cityMaterial(sun);
   // What each shop front sells: the real shop standing there if the map has one, otherwise what the street is known for.
   const shops = new Map(), cell = (x, z) => `${Math.floor(x / 8)},${Math.floor(z / 8)}`;
   for (const q of world.shops) { const k = cell(q[0], q[1]); if (!shops.has(k)) shops.set(k, []); shops.get(k).push(q); }
@@ -354,7 +376,7 @@ export function buildCity(world, sun, sky, rich, lush) { // rich: everything tha
     return list && (luck * 7.77) % 1 < 0.75 ? pick(list, luck) : pick(COMMON, luck);
   };
   // People who stay in one place, as [x, z, angle, what they do, who (0 to 7)], and parked motorbikes, as [x, z, angle, seed].
-  const folk = [], parked = [];
+  const folk = [], parked = [], pots = [], carts = [];
   const block = (x, z) => {
     const k = `${Math.floor(x / BLOCK)},${Math.floor(z / BLOCK)}`;
     if (!blocks.has(k)) blocks.set(k, { x: (Math.floor(x / BLOCK) + 0.5) * BLOCK, z: (Math.floor(z / BLOCK) + 0.5) * BLOCK, walls: new Pieces(), trim: new Pieces(), props: {} });
@@ -362,9 +384,10 @@ export function buildCity(world, sun, sky, rich, lush) { // rich: everything tha
   };
   const put = (what, x, z, ...rest) => (block(x, z).props[what] ??= []).push([x, z, ...rest]);
 
+  const seen = (x, z) => { const near = rich && world.nearestRoad(x, z, 1); return near && near.distance < near.road.width / 2 + 13; };
   world.buildings.forEach((b, i) => {
     const at = block(...b.ring[0]);
-    house(b, i + 1, at.walls, at.trim, rich, trade);
+    house(b, i + 1, at.walls, at.trim, rich, trade, seen);
     // Fill the wider pavements: rows of parked motorbikes, food stalls and street sellers.
     b.ring.forEach(([ax, az], j) => {
       if (b.flags[j] < '2') return;
@@ -379,6 +402,7 @@ export function buildCity(world, sun, sky, rich, lush) { // rich: everything tha
       };
       const table = (p, nth = 0) => {
         put('cafe', ...p, turn); world.addPost(...p, 0.9);
+        if (!beer && hash(i, j + 77) < 0.6) { const q = [p[0] + n[1] * 1.25, p[1] - n[0] * 1.25]; if (free(q, 0.3)) { put('pot', ...q, turn); pots.push(q); world.addPost(...q, 0.3); } }
         const s = Math.sin(turn), c = Math.cos(turn);
         for (const [k, [u, v, face]] of [[0.72, 0, -Math.PI / 2], [-0.72, 0, Math.PI / 2], [0, 0.72, Math.PI]].entries()) if (hash(i + k, j) < 0.85) folk.push([p[0] + u * c + v * s, p[1] - u * s + v * c, turn + face, 'sit', (who(3, nth) + k * 3) % 8, beer]);
       };
@@ -392,17 +416,18 @@ export function buildCity(world, sun, sky, rich, lush) { // rich: everything tha
         }
       }
       else if (r < 0.8) { const p = spot(len / 2, 1.3); if (free(p, 0.9)) table(p); }
-      else if (r < 0.86) { const p = spot(len / 2, 1.6); if (free(p, 0.6)) { put('baskets', ...p, turn + Math.PI / 2); folk.push([...p, turn + Math.PI / 2, 'talk', 2]); world.addPost(...p, 0.5); } }
+      else if (r < 0.86) { const p = spot(len / 2, 1.6); if (free(p, 0.7) && hash(j + 3, i) < 0.5) { carts.push([...p, turn]); world.addPost(...p, 0.65); folk.push([p[0] - n[0] * 0.75, p[1] - n[1] * 0.75, turn, 'talk', 2], [p[0] + n[0] * 1.1, p[1] + n[1] * 1.1, turn + Math.PI, 'talk', who(5)]); } else if (free(p, 0.6)) { put('baskets', ...p, turn + Math.PI / 2); folk.push([...p, turn + Math.PI / 2, 'talk', 2]); world.addPost(...p, 0.5); } }
       else chat(len * 0.4, 1.2);
     });
   });
 
   // The cathedral and the opera house: real outlines, taller walls. Their fronts are models.
-  for (const [ring, c, floors] of [[world.landmarks.cathedral, '#a9a498', 3.6], [world.landmarks.opera, '#e6bd62', 3.6]]) {
+  for (const [ring, c, floors, tile = TILE.arched] of [[world.landmarks.cathedral, '#a9a498', 3.6], [world.landmarks.opera, '#e6bd62', 3.6], [world.landmarks.puppet, '#dcb67a', 3.5, TILE.modern], [world.landmarks.whiteHorse, '#a39d8e', 1, TILE.plain]]) {
     const { walls } = block(...ring[0]), colour = new THREE.Color(c), top = floors * 4;
     ring.forEach(([ax, az], i) => {
       const [bx, bz] = ring[(i + 1) % ring.length], len = Math.hypot(bx - ax, bz - az);
-      walls.quad([[bx, 0, bz], [ax, 0, az], [ax, top, az], [bx, top, bz]], [(bz - az) / len, 0, -(bx - ax) / len], colour, 0, 0, Math.max(1, Math.round(len / 4)), 3, TILE.arched);
+      if (ring === world.landmarks.whiteHorse && i === 1) return; // open to the street: doors and columns stand there
+      walls.quad([[bx, 0, bz], [ax, 0, az], [ax, top, az], [bx, top, bz]], [(bz - az) / len, 0, -(bx - ax) / len], colour, 0, 0, Math.max(1, Math.round(len / 4)), Math.max(1, Math.floor(floors)), tile, tile);
     });
     roof(walls, ring, top, new THREE.Color('#7b8084'), TILE.concrete);
   }
@@ -414,7 +439,7 @@ export function buildCity(world, sun, sky, rich, lush) { // rich: everything tha
     for (const s of [-1, 1]) {
       const m = [x + n[0] * 3.5 * s, z + n[1] * 3.5 * s], a = [d[0] * length * 0.5 * s, d[1] * length * 0.5 * s], y0 = solid ? 0 : height - 0.9;
       const p = [[m[0] - a[0], m[1] - a[1]], [m[0] + a[0], m[1] + a[1]]];
-      if (height > 0.4) walls.quad([[p[0][0], y0, p[0][1]], [p[1][0], y0, p[1][1]], [p[1][0], height, p[1][1]], [p[0][0], height, p[0][1]]], [n[0] * s, 0, n[1] * s], grey, 0, y0 / 5, 1, height / 5, TILE.mural);
+      if (height > 0.4) walls.quad([[p[0][0], y0, p[0][1]], [p[1][0], y0, p[1][1]], [p[1][0], height, p[1][1]], [p[0][0], height, p[0][1]]], [n[0] * s, 0, n[1] * s], grey, 0, y0 / 5, 1, height / 5, z > -545 && z < -395 ? TILE.mural : TILE.rubble); // the painted stretch of Phùng Hưng
       walls.quad([[-0.05, 0], [0.05, 0], [0.05, 0], [-0.05, 0]].map(([e], i) => { const f = i < 2 ? -1 : 1, o = 0.55 * s + e; return [x + n[0] * o + (d[0] * length * f) / 2, height + 0.16, z + n[1] * o + (d[1] * length * f) / 2]; }), [0, 1, 0], AWNINGS[4], 0, 0, 1, 1, TILE.concrete);
     }
     if (height > 0.4) trim.box(track, -length / 2, length / 2, -3.6, 3.6, height - 0.25, height, grey);
@@ -438,18 +463,38 @@ export function buildCity(world, sun, sky, rich, lush) { // rich: everything tha
     }
   }
 
-  for (const [x, z] of world.trees) put(`tree${Math.floor(hash(x, z) * 3)}`, x, z, hash(z, x) * 6.3, 0.85 + hash(x, z + 1) * 0.55);
+  // The city beyond the edge of the ride: real outlines, plain walls.
+  world.beyond.houses.forEach((b, i) => { const at = block(...b.ring[0]); house(b, i + 20001, at.walls, at.trim, false, trade); });
+
+  // Garden walls, and the corrugated metal round building sites.
+  for (const { x, z, angle, length, site } of world.fences) {
+    const d = [Math.sin(angle), Math.cos(angle)], n = [d[1], -d[0]], f = { a: d, n, at: (s, o, y) => [x + d[0] * s + n[0] * o, y, z + d[1] * s + n[1] * o] }, l = length / 2, { walls } = block(x, z);
+    walls.box(f, -l, l, -0.08, 0.08, 0, site ? 2.4 : 1.7, new THREE.Color(site ? '#5f86a8' : '#e3cf9a'), site ? TILE.metal : TILE.concrete);
+    if (!site) walls.box(f, -l, -l + 0.4, -0.2, 0.2, 0, 2, new THREE.Color('#d9c48c'), TILE.concrete);
+  }
+
+  // Streets in the south, laid out by the French, have big old trees and iron lamps. The old quarter has smaller trees and cables.
+  const south = (z) => z > 230;
+  for (const [x, z] of world.trees) put(`tree${Math.floor(hash(x, z) * 3)}`, x, z, hash(z, x) * 6.3, 0.85 + hash(x, z + 1) * 0.55 + (south(z) && world.nearestRoad(x, z, 1)?.distance < 9 ? 0.45 : 0));
+  for (const ring of world.beyond.woods) {
+    const xs = ring.map((q) => q[0]), zs = ring.map((q) => q[1]), [[ax, , az, , bx, , bz], reach] = [world.bounds.flatMap((v) => [v, 0]), 280];
+    for (let x = Math.max(ax - reach, Math.min(...xs)); x < Math.min(bx + reach, Math.max(...xs)); x += 11) for (let z = Math.max(az - reach, Math.min(...zs)); z < Math.min(bz + reach, Math.max(...zs)); z += 11) {
+      const p = [x + hash(x, z) * 9, z + hash(z, x) * 9];
+      if ((p[0] < ax || p[0] > bx || p[1] < az || p[1] > bz) && within(p, ring)) put(`tree${Math.floor(hash(x, z + 2) * 3)}`, ...p, hash(z, x + 3) * 6.3, 0.9 + hash(x, z + 1) * 0.7);
+    }
+  }
 
   // Power poles along the streets, with the famous bundles of cable between them.
-  const wires = [], poles = [];
+  const wires = [], poles = [], lamps = [];
   for (const { kind, width, line } of world.roads) {
     if (kind !== 1 || width < 5) continue;
     let last = null;
     for (const [x, z, dx, dz] of along(line, 32, 10)) {
       const o = width / 2 + 0.7, p = [x - dz * o, z + dx * o], near = world.nearestRoad(...p);
       if (world.collide({ x: p[0], z: p[1] }, 0.25) || near.distance < near.road.width / 2 + 0.2) { last = null; continue; }
-      poles.push([...p, Math.atan2(dx, dz)]);
+      (south(z) ? lamps : poles).push([...p, Math.atan2(dx, dz)]);
       world.addPost(...p, 0.16);
+      if (south(z)) { last = null; continue; }
       if (last) for (let k = 0; k < 7; k++) {
         const y = 6.1 + (k % 4) * 0.24, sag = 0.35 + hash(k, x) * 0.7, e = (k - 3) * 0.07;
         for (let s = 0; s < 6; s++) for (const t of [s / 6, (s + 1) / 6]) wires.push(last[0] + (p[0] - last[0]) * t + e, y - sag * 4 * t * (1 - t), last[1] + (p[1] - last[1]) * t + e);
@@ -459,6 +504,42 @@ export function buildCity(world, sun, sky, rich, lush) { // rich: everything tha
   }
   const wireShape = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(wires, 3));
   scene.add(new THREE.LineSegments(wireShape, new THREE.LineBasicMaterial({ color: '#25262a' })));
+
+  // Cars parked along the widest streets.
+  for (const road of world.roads) {
+    if (road.kind > 1 || road.width < 10 || /Đinh Tiên Hoàng|Lê Thái Tổ|Hàng Khay|Quảng trường/.test(road.name)) continue; // kept clear beside the lake
+    road.parked = true;
+    for (const [x, z, dx, dz] of along(road.line, 6.4, 12)) for (const side of [-1, 1]) {
+      const o = (road.width / 2 - 1.1) * side, p = [x - dz * o, z + dx * o], h = hash(x + side, z);
+      if (h > 0.5 || [-5, 0, 5].some((s) => { const q = [p[0] + dx * s, p[1] + dz * s], near = world.nearestRoad(...q); return world.collide({ x: q[0], z: q[1] }, 0.9) || !near || near.road.name !== road.name || near.distance < road.width / 2 - 1.9; })) continue;
+      parked.push([...p, Math.atan2(dx, dz) + (side < 0 && !road.oneway ? Math.PI : 0) + (h - 0.25) * 0.05, Math.floor(h * 1e4), h < 0.34 ? 2 : 3]);
+      for (const s of [-1.1, 0, 1.1]) world.addPost(p[0] + dx * s, p[1] + dz * s, 0.85);
+    }
+  }
+
+  // Life around the lake: benches, people taking pictures, flower and balloon sellers, and dancers in front of the king.
+  const roomy = (p, r) => { const near = world.nearestRoad(...p, 1); return !world.collide({ x: p[0], z: p[1] }, r) && (!near || near.distance > near.road.width / 2 + r); };
+  const gate = world.bridge, atBridge = (x, z) => { const X = x - gate.ax, Z = z - gate.az, on = X * gate.dir[0] + Z * gate.dir[1]; return on > -9 && on < gate.length + 7 && Math.abs(X * gate.dir[1] - Z * gate.dir[0]) < 2.4; };
+  const someone = (x, z, angle, clip, who) => { if (atBridge(x, z)) return; folk.push([x, z, angle, clip, who]); if (clip !== 'sit') world.addPost(x, z, 0.22); };
+  for (const road of world.roads) {
+    if (road.kind < 2 || !road.line.some(([x, z]) => x > -10 && x < 300 && z > -60 && z < 620)) continue;
+    for (const [x, z, dx, dz] of along(road.line, 13, 5)) {
+      const h = hash(x, z), to = Math.atan2(134 - x, Math.max(100, Math.min(480, z)) - z), side = Math.sign(Math.cos(Math.atan2(-dz, dx) - to)) || 1, o = (road.width / 2 + 0.75) * side, p = [x - dz * o, z + dx * o];
+      if (!roomy(p, 0.6) || world.groundY(x, z) > 0) continue;
+      const c = Math.cos(to), s = Math.sin(to), who = Math.floor(hash(z, x) * 8);
+      if (h < 0.55) {
+        put('bench', ...p, to); world.addPost(...p, 0.7);
+        for (const [k, u] of [[0, -0.4], [1, 0.4]]) if (hash(x + k, z + 5) < 0.72) someone(p[0] + c * u + s * 0.05, p[1] - s * u + c * 0.05, to + (0.5 - k) * 0.5, 'sit', (who + k * 3) % 8);
+      } else if (h < 0.72) { someone(...p, to, 'photo', who); someone(p[0] + c * 0.8, p[1] - s * 0.8, to - 0.6, 'talk', (who + 1) % 8); }
+      else if (h < 0.79) { put('balloons', ...p, 0); someone(p[0] + 0.3, p[1], to + Math.PI, 'talk', 3); }
+      else if (h < 0.87) { put('flowerBike', ...p, to + 1.57); world.addPost(...p, 0.5); someone(p[0] + s * 0.75, p[1] + c * 0.75, to + Math.PI, 'talk', 2); }
+    }
+  }
+  for (let i = 0; i < 6; i++) for (let j = 0; j < 7; j++) { const p = [334 + i * 2.5, 402 + j * 2.6]; if (Math.hypot(p[0] - 363.8, p[1] - 413.2) > 8 && roomy(p, 0.5) && !world.trees.some((t) => Math.hypot(t[0] - p[0], t[1] - p[1]) < 1)) someone(...p, Math.PI / 2, 'dance', (i * 3 + j * 5) % 8); }
+  for (const [x, z, tx, tz] of [[-172, 254, -196, 268], [650, 764, 672, 770], [340, 413, 364, 413], [36, -680, 128, -683], [-224, -739, -204, -749], [214, 51, 185, 48], [6, -497, 4, -503], [231, -47, 239, -52]]) for (let i = 0; i < 9; i++) { // visitors in front of the sights
+    const p = [x + (hash(i, x) - 0.5) * 13, z + (hash(z, i) - 0.5) * 13], to = Math.atan2(tx - p[0], tz - p[1]);
+    if (roomy(p, 0.4)) someone(...p, to + (i % 3 === 1 ? 2.6 : 0), i % 3 ? 'talk' : 'photo', (i * 5 + 1) % 8);
+  }
 
   // Blue street-name plates where named streets meet.
   const plates = { pos: [], uv: [], index: [] }, posts = [], placed = [];
@@ -487,14 +568,22 @@ export function buildCity(world, sun, sky, rich, lush) { // rich: everything tha
     const g = new THREE.CylinderGeometry(r, r * 1.25, h, 6).translate(0, h / 2, 0);
     return g.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: g.attributes.position.count }, () => grey.toArray()).flat(), 3));
   };
-  scene.add(copies(rodShape(0.12, 7.2), poles), copies(rodShape(0.035, 3.25), posts, false));
+  const market = markets(world, along, carts), glow = makeGlow(4000);
+  for (const [x, z, angle, clip, who, when, sells] of market.folk) folk.push([x, z, angle, clip, who, false, when, sells]);
+  const lampArm = new THREE.BoxGeometry(0.12, 0.07, 1.5).translate(0, 6.3, 0.75).toNonIndexed(), armSpots = poles.map(([x, z, angle]) => { const near = world.nearestRoad(x, z, 1); return [x, z, near ? Math.atan2(near.x - x, near.z - z) : angle]; });
+  lampArm.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(lampArm.attributes.position.count * 3).fill(0.4), 3));
+  for (const [x, z, a] of armSpots) { const X = x + Math.sin(a) * 1.4, Z = z + Math.cos(a) * 1.4; glow.add1(X, 6.2, Z, 1.1, 1.1, 0.72, 0.36); glow.add1(X, 0.06, Z, 7.5, 0.2, 0.115, 0.045, true); }
+  for (const [x, z, a] of lamps) { for (const s of [-1, 1]) glow.add1(x + Math.cos(a) * 0.55 * s, 4.2, z - Math.sin(a) * 0.55 * s, 0.8, 1, 0.74, 0.42); glow.add1(x, 0.06, z, 7, 0.2, 0.12, 0.05, true); }
+  for (const [x, y, z] of market.bulbs) { glow.add1(x, y, z, 0.55, 0.42, 0.29, 0.15); glow.add1(x, 0.06, z, 3.4, 0.075, 0.047, 0.02, true); }
+  scene.add(market.always, market.evening, glow);
+  scene.add(copies(lampArm, armSpots), copies(streetLamp(), lamps), copies(rodShape(0.12, 7.2), poles), copies(rodShape(0.035, 3.25), posts, false));
 
   const shapes = {
-    tree0: tree(0), tree1: tree(1), tree2: tree(2), cafe: cafe(), baskets: baskets(),
+    tree0: tree(0), tree1: tree(1), tree2: tree(2), cafe: cafe(), baskets: baskets(), bench: bench(), balloons: balloons(), flowerBike: flowerBike(), pot: pot(),
     ...(lush ? { fine0: tree(0, true), fine1: tree(1, true), fine2: tree(2, true) } : {}),
   };
   // Small things are only drawn close by; `reach` is in metres from the middle of a block.
-  const details = [];
+  const details = market.details;
   for (const b of blocks.values()) {
     if (b.walls.index.length) scene.add(b.walls.mesh(material));
     const trim = b.trim.index.length ? [[b.trim.mesh(material), 280]] : [];
@@ -512,11 +601,16 @@ export function buildCity(world, sun, sky, rich, lush) { // rich: everything tha
   scene.add(group, landmarks(world));
 
   return {
-    scene, folk, parked,
+    scene, folk, parked, pots,
+    evening(on) { night.value = on ? 1 : 0; market.evening.visible = on; glow.visible = on; world.hours.night = on; },
     simplify() { for (const d of details) if (!d.tree) d.mesh.castShadow = false; }, // for slow graphics chips
-    update(x, z, time, scale) {
-      water.material.uniforms.time.value = time;
-      for (const d of details) { const far = Math.hypot(d.x - x, d.z - z); d.mesh.visible = far < d.reach * scale && far >= d.from * scale; }
+    update(x, z, time, scale, eyes) {
+      water.material.uniforms.time.value = leafy().wind.value = time;
+      for (const d of details) { const far = Math.hypot(d.x - x, d.z - z); d.mesh.visible = far < d.reach * scale && far >= d.from * scale;
+        if (!d.mesh.visible || !d.spots || !eyes) continue; // stalls: also skip a group when houses hide every one of them
+        if ((++d.look & 7) === 0 || d.away === undefined) d.away = d.spots.every((s) => world.hidden(eyes.x, eyes.z, s[0], s[1], 7));
+        d.mesh.visible = !d.away;
+      }
     },
   };
 }

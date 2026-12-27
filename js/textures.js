@@ -95,21 +95,34 @@ const TILES = {
     }
     g.fill();
   },
-  mural: (g) => { // a painted arch under the railway
-    for (let y = 0; y < SIZE; y += 32) for (let x = -32; x < SIZE; x += 64) {
-      const v = 150 + Math.random() * 45 | 0;
-      rect(g, `rgb(${v},${v},${v})`, x + (y % 64 ? 32 : 0), y, 61, 29);
-    }
-    g.save();
-    g.beginPath(); g.arc(128, 128, 92, Math.PI, 0); g.lineTo(220, 256); g.lineTo(36, 256); g.clip();
+  mural: (g) => viaduct(g, () => { // a painted arch under the railway
     const sky = g.createLinearGradient(0, 40, 0, 256);
     sky.addColorStop(0, '#f2b45e'); sky.addColorStop(1, '#e9d9a6');
     g.fillStyle = sky; g.fillRect(0, 0, SIZE, SIZE);
     rect(g, '#c05a3a', 48, 130, 40, 126); rect(g, '#e2b04a', 88, 108, 36, 148); rect(g, '#5e8f86', 124, 140, 42, 116); rect(g, '#b8443a', 166, 118, 50, 138);
     for (let x = 56; x < 210; x += 24) for (const y of [150, 185]) rect(g, '#3a3f44', x, y, 11, 17);
-    g.restore();
-  },
+  }),
+  rubble: (g) => viaduct(g, () => { // most arches are simply filled with rough stones
+    rect(g, '#6d675c', 0, 0, SIZE, SIZE);
+    for (let i = 0; i < 420; i++) {
+      const v = 105 + Math.random() * 70 | 0;
+      g.fillStyle = `rgb(${v},${v - 5},${v - 16})`; g.beginPath(); g.ellipse(Math.random() * SIZE, 30 + Math.random() * 230, 7 + Math.random() * 7, 5 + Math.random() * 5, Math.random() * 3, 0, 7); g.fill(); g.strokeStyle = 'rgba(52,46,38,.85)'; g.lineWidth = 1.6; g.stroke();
+    }
+  }),
 };
+// Cut stone with one arch in it, a pale rim round the arch, and whatever `fill` paints inside.
+function viaduct(g, fill) {
+  for (let y = 0; y < SIZE; y += 32) for (let x = -32; x < SIZE; x += 64) {
+    const v = 150 + Math.random() * 45 | 0;
+    rect(g, `rgb(${v},${v},${v})`, x + (y % 64 ? 32 : 0), y, 61, 29);
+  }
+  const arch = (r) => { g.beginPath(); g.arc(128, 128, r, Math.PI, 0); g.lineTo(128 + r, 256); g.lineTo(128 - r, 256); g.closePath(); };
+  g.fillStyle = '#e2dccb'; arch(110); g.fill();
+  g.strokeStyle = 'rgba(90,82,68,.7)'; g.lineWidth = 2;
+  for (let a = 0; a <= 12; a++) { const t = Math.PI + (a * Math.PI) / 12; g.beginPath(); g.moveTo(128 + Math.cos(t) * 92, 128 + Math.sin(t) * 92); g.lineTo(128 + Math.cos(t) * 110, 128 + Math.sin(t) * 110); g.stroke(); }
+  g.save(); arch(92); g.clip(); fill(); g.restore();
+  g.strokeStyle = 'rgba(30,26,20,.75)'; g.lineWidth = 6; arch(91); g.stroke(); // the shadow of the rim
+}
 SHOPS.forEach((s, i) => { TILES[`shop${i}`] = Object.assign(shop(s, i), { mask: (g) => { photo(`shop${s[3] ?? i}`).mask(g); rect(g, '#000', 4, 12, 248, 58); } }); });
 BLADES.forEach((s, i) => { TILES[`blade${i}`] = blade(s); });
 
@@ -149,31 +162,55 @@ function tileArray() {
 
 // One material for every building. Each wall carries `dat` = (tile upstairs, tile on the ground floor),
 // so thousands of different houses can be drawn in one go instead of one at a time.
-export function cityMaterial() {
+export const night = { value: 0 }; // 0 by day, 1 at night; every material looks at the same number
+// Windows are set back into the wall: the shader follows your line of sight 18 cm further in, and finds the glass, the edge of the opening or its shadow.
+const OPENINGS = { arched: [82, 174, 54, 214], balconyDoors: [67, 189, 46, 246], casement: [72, 184, 58, 192], shutters: [72, 184, 58, 192], modern: [40, 166, 56, 178], oldWood: [28, 228, 70, 174] }; // left, right, top, bottom in 256ths
+export function cityMaterial(sun) {
   const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   const tiles = { value: tileArray() }, stains = { value: repeating('stains', false) };
   material.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, { tiles, stains });
+    Object.assign(s.uniforms, { tiles, stains, sun: { value: sun }, night });
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 dat; attribute vec2 bay; varying vec2 vBay; flat varying vec2 vDat; varying vec3 vAt, vOut;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBay = bay; vDat = dat; vAt = position; vOut = normal;');
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
-        uniform highp sampler2DArray tiles; uniform sampler2D stains; varying vec2 vBay; flat varying vec2 vDat; varying vec3 vAt, vOut; float glass = 0.;`)
+        uniform vec3 sun; uniform float night; uniform highp sampler2DArray tiles; uniform sampler2D stains; varying vec2 vBay; flat varying vec2 vDat; varying vec3 vAt, vOut; float glass = 0.;
+        vec4 opening(float k) { ${Object.entries(OPENINGS).map(([name, [l, r, t, b]]) => `if (abs(k - ${TILE[name]}.) < .5) return vec4(${l}., ${256 - b}., ${r}., ${256 - t}.) / 256.;`).join(' ')} return vec4(0.); }
+        bool within(vec2 p, vec4 o, float k) {
+          if (p.x < o.x || p.x > o.z || p.y < o.y || p.y > o.w) return false;
+          return abs(k - ${TILE.arched}.) > .5 || p.y < .61 || length(p - vec2(.5, .61)) < .18;
+        }`)
       .replace('#include <map_fragment>', `
         float tile = floor((vBay.y < 1. ? vDat.y : vDat.x) + .5);
-        vec4 t = texture(tiles, vec3(vBay, tile));
+        vec4 t = texture(tiles, vec3(vBay, tile)), hole = opening(tile); float inner = 1.;
+        if (hole.z > 0. && abs(vOut.y) < .5 && within(fract(vBay), hole, tile)) {
+          vec3 sight = normalize(vAt - cameraPosition), along = vec3(vOut.z, 0., -vOut.x); const vec2 deep = .18 / vec2(3.6, 3.4);
+          vec2 at = fract(vBay) + vec2(dot(sight, along), sight.y) / max(-dot(sight, vOut), .12) * deep;
+          if (within(at, hole, tile)) {
+            t = textureGrad(tiles, vec3(floor(vBay) + at, tile), dFdx(vBay), dFdy(vBay));
+            float facing = dot(sun, vOut); vec2 lit = at + vec2(dot(sun, along), sun.y) / max(facing, .1) * deep;
+            inner = facing > 0. && !within(lit, hole, tile) ? .5 : .88;
+          } else { t = vec4(.93, .92, .9, 1.); inner = at.y > hole.w ? .42 : at.y < hole.y ? 1.05 : .68; }
+        }
         if (tile < ${CUT_OUTS}. - .5) { if (t.a < .4) discard; t = vec4(t.rgb / t.a, 1.); }
         else if (tile < ${TILE.plain}. - .5) glass = (1. - t.a) * smoothstep(.01, .05, t.b - t.r);
         vec2 wall = abs(vOut.y) > .5 ? vAt.xz : vec2(dot(vAt.xz, vec2(vOut.z, -vOut.x)), vAt.y);
         float fine = texture2D(stains, wall * .21).r, wide = texture2D(stains, wall * vec2(.047, .031) + .37).r;
         float dirt = mix(1., clamp(.42 + .62 * fine + .52 * wide, .4, 1.12), .35 + .5 * t.a);
-        diffuseColor.rgb = mix(t.rgb, t.rgb * vColor.rgb, t.a) * dirt * mix(vec3(.66, .63, .58), vec3(1.), smoothstep(0., 3.6, vAt.y + wide * 2. - 1.));`)
+        diffuseColor.rgb = mix(t.rgb, t.rgb * vColor.rgb, t.a) * dirt * mix(vec3(.66, .63, .58), vec3(1.), smoothstep(0., 3.6, vAt.y + wide * 2. - 1.)) * inner;`)
       .replace('#include <color_fragment>', '')
       .replace('#include <emissivemap_fragment>', `
         float edge = pow(1. - abs(dot(normal, normalize(vViewPosition))), 2.); // panes mirror the sky, most at a slant
         totalEmissiveRadiance += glass * vec3(.55, .7, .85) * (.05 + .55 * edge);
-        if (tile > ${TILE.shop0}. - .5 && tile < ${TILE.shop0 + SHOPS.length}. - .5 && vAt.y < 2.4) totalEmissiveRadiance += diffuseColor.rgb * vec3(.34, .27, .17); // lamps inside the shops`);
+        if (tile > ${TILE.shop0}. - .5 && tile < ${TILE.shop0 + SHOPS.length}. - .5 && vAt.y < 2.4) totalEmissiveRadiance += diffuseColor.rgb * vec3(.34, .27, .17) * (1. + 2.6 * night); // lamps inside the shops
+        if (night > 0.) { // lit windows, bright shop signs, and lamplight that fades towards the roofs
+          float who = fract(sin(dot(floor(vBay) + vec2(tile, vColor.r * 40.), vec2(12.99, 78.23)) + floor(dot(vOut.xz, vec2(9., 5.)))) * 43758.5);
+          if (hole.z > 0. && abs(vOut.y) < .5) totalEmissiveRadiance += night * step(.52, who) * (glass * mix(vec3(1., .66, .3), vec3(.8, .9, 1.), step(.86, who)) * .95 + (1. - t.a) * t.rgb * vec3(.5, .3, .12));
+          else if (tile > ${TILE.office}. - .5 && tile < ${TILE.office}. + .5) totalEmissiveRadiance += night * step(.7, who) * glass * vec3(.75, .8, .7);
+          if (tile > ${TILE.shop0}. - .5 && tile < ${TILE.blade0 + BLADES.length}. - .5 && vAt.y > 2.4) totalEmissiveRadiance += night * (1. - t.a) * t.rgb * 1.1;
+          totalEmissiveRadiance += night * diffuseColor.rgb * vec3(1., .6, .28) * .42 * exp(-max(vAt.y - 1., 0.) * .2);
+        }`);
   };
   return material;
 }
@@ -199,18 +236,21 @@ export function surface(name, metres, color, bump = 1) {
   return m;
 }
 // Weathered stone, plaster or old brick for the landmarks: stains follow the shape, bricks are drawn by the shader.
-export function weathered(bricks) {
+export function weathered(kind) { // '', 'BRICKS' or 'RAIN' (black streaks running down pale plaster)
   const m = new THREE.MeshLambertMaterial({ vertexColors: true }), stains = { value: repeating('stains', false) };
-  m.defines = bricks ? { BRICKS: 1 } : {};
+  m.defines = kind ? { [kind]: 1 } : {};
   m.onBeforeCompile = (s) => {
-    s.uniforms.stains = stains;
+    Object.assign(s.uniforms, { stains, night });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vAt, vOut;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = position; vOut = normal;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D stains; varying vec3 vAt, vOut;').replace('#include <color_fragment>', `#include <color_fragment>
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D stains; uniform float night; varying vec3 vAt, vOut;').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += night * diffuseColor.rgb * vec3(1., .57, .24) * (.18 + .5 * exp(-max(vAt.y, 0.) * .1)); // floodlights').replace('#include <color_fragment>', `#include <color_fragment>
       vec3 o = abs(vOut); vec2 wall = o.y > .7 ? vAt.xz : o.x > o.z ? vAt.zy : vAt.xy;
       #ifdef BRICKS
         vec2 b = wall * vec2(3.6, 11.); b.x += .5 * mod(floor(b.y), 2.); vec2 f = fract(b), w = fwidth(b); float own = fract(sin(dot(floor(b), vec2(12.99, 78.23))) * 43758.5);
         vec2 e = smoothstep(vec2(.03, .1) - w, vec2(.03, .1) + w, f) ; float joint = mix(1., e.x * e.y, clamp(1.4 - max(w.x, w.y) * 1.6, 0., 1.));
         diffuseColor.rgb = mix(vec3(.42, .38, .32), diffuseColor.rgb * (.72 + .55 * own), joint);
+      #endif
+      #ifdef RAIN
+        float run = texture2D(stains, wall * vec2(.55, .035)).r * .6 + texture2D(stains, wall * vec2(1.7, .11) + .4).r * .4; diffuseColor.rgb *= mix(.34, 1.12, smoothstep(.36, .62, run + .1 * o.y));
       #endif
       diffuseColor.rgb *= clamp(.25 + .85 * texture2D(stains, wall * .16).r + .6 * texture2D(stains, wall * .041 + .3).r, .4, 1.25);`);
   };

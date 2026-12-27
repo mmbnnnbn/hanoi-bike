@@ -22,6 +22,8 @@ export const PLACES = [
   { name: 'Đền Bạch Mã', note: 'The White Horse temple, guarding the city since the 9th century', x: -0.6, z: -531.9, r: 24 },
   { name: 'Nhà hát Múa rối nước Thăng Long', short: 'Múa rối nước', note: 'Water puppet theatre by the lake', x: 247.8, z: -55.6, r: 26 },
   { name: 'Kem Tràng Tiền', note: 'Ice cream people have queued for since 1958', x: 389.5, z: 696.6, r: 22 },
+  { name: 'Chợ đêm Hàng Đào', short: 'Chợ đêm', note: 'The night market: a whole street of stalls, open after dark', night: true, x: 8, z: -228, r: 16 },
+  { name: 'Chợ Gia Ngư', note: 'The Old Quarter’s own food market', x: 150, z: -207, r: 16 },
   { name: 'Phố Sách Hà Nội', short: 'Phố Sách', note: 'A lane with nothing but bookshops', x: -322.4, z: 682.9, r: 14 },
 ];
 
@@ -57,12 +59,13 @@ export function makeWorld(map) {
         cells.get(k).push(item);
       }
   }
-  function addWall(ax, az, bx, bz, r = 0, low = false) { // you can see over a low wall
-    const wall = [ax, az, bx, bz, r, low];
+  const hours = { night: false };
+  function addWall(ax, az, bx, bz, r = 0, low = false, evening = false) { // you can see over a low wall; market stalls are only there in the evening
+    const wall = [ax, az, bx, bz, r, low, evening];
     walls.push(wall);
     index(wallCells, wall, ax, az, bx, bz, r ? r + 0.9 : 2); // reach must cover the largest circle ever tested
   }
-  const addPost = (x, z, r) => addWall(x, z, x, z, r);
+  const addPost = (x, z, r) => addWall(x, z, x, z, r), addNightWall = (ax, az, bx, bz, r) => addWall(ax, az, bx, bz, r, false, true);
   const addRing = (ring) => ring.forEach((p, i) => addWall(...p, ...ring[(i + 1) % ring.length]));
   // A turned rectangle: `angle` is the direction its depth `d` points.
   function addBox(x, z, w, d, angle) {
@@ -71,7 +74,8 @@ export function makeWorld(map) {
   }
 
   const buildings = map.buildings.map(([levels, open, flags, flat]) => ({ levels, open, flags, ring: points(flat) }));
-  for (const b of buildings) if (!b.open) addRing(b.ring);
+  const houseCells = new Map(), addHouse = (ring) => ring.forEach((p, i) => { const q = ring[(i + 1) % ring.length]; index(houseCells, [...p, ...q], ...p, ...q, 0); });
+  for (const b of buildings) if (!b.open) { addRing(b.ring); addHouse(b.ring); }
 
   const roads = map.roads.map(([kind, width, name, oneway, flat]) => ({ kind, width, name: map.names[name] ?? '', oneway, line: points(flat) }));
   for (const road of roads) {
@@ -138,14 +142,36 @@ export function makeWorld(map) {
     }
 
   const landmarks = Object.fromEntries(Object.entries(map.landmarks).map(([k, flat]) => [k, points(flat)]));
-  addRing(landmarks.cathedral);
-  addRing(landmarks.opera);
-  addBox(144, 53.5, 15, 9, -0.15); // the temple hall
+  for (const name of ['cathedral', 'opera', 'puppet', 'whiteHorse', 'penTower', 'hoaPhong']) addRing(landmarks[name]);
+  for (const name of ['cathedral', 'opera', 'puppet']) addHouse(landmarks[name]);
+  addBox(146.5, 47, 17, 21, 0.14); // the temple halls
+  addBox(148.3, 79, 9, 9, 0.15);
+  addBox(239.6, -52.5, 19.4, 6.6, Math.atan2(-0.969, 0.247)); // the front of the puppet theatre
+  for (const side of [-1, 1]) addPost(BRIDGE.bx + bd[0] * 2.6 - bd[1] * 2.5 * side, BRIDGE.bz + bd[1] * 2.6 + bd[0] * 2.5 * side, 1); // the gate at the end of the bridge
   addPost(363.8, 413.2, 4);
   for (const side of [-1, 1]) // the gate's two solid halves, with the arch between them
     addBox(GATE.x + Math.cos(GATE.angle) * 5.2 * side, GATE.z - Math.sin(GATE.angle) * 5.2 * side, 6.4, 7, GATE.angle);
 
-  const trees = points(map.trees).filter(([x, z]) => {
+  // Garden walls and the metal fences round building sites, left open where a street or path goes through.
+  // Guessed trees and walls stay out of the views everybody comes for: [from, to, half the width].
+  const views = [[672, 770, 596, 748, 26], [364, 413, 290, 403, 9], [-196, 268, -150, 243, 13], [144, 55, 149, 90, 9], [124, -682, 60, -668, 6], [124, -682, 165, -692, 6], [240, 541, 262, 545, 8], [165, 46, 215, 51, 7], [248, 63, 240, 90, 7], [239, -52, 224, -47, 11]];
+  const inView = ([x, z]) => views.some(([ax, az, bx, bz, r]) => { const [px, pz] = nearestOnLine(x, z, ax, az, bx, bz); return Math.hypot(x - px, z - pz) < r; });
+  const fences = [];
+  for (const [site, flat] of map.fences) {
+    const line = points(flat);
+    for (let i = 1; i < line.length; i++) {
+      const [ax, az] = line[i - 1], [bx, bz] = line[i], len = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.round(len / 2.5));
+      for (let k = 0; k < n; k++) {
+        const x = ax + ((bx - ax) * (k + 0.5)) / n, z = az + ((bz - az) * (k + 0.5)) / n, near = nearestRoad(x, z);
+        if (near && near.distance < near.road.width / 2 + 1.4 || Math.hypot(x - 625, z - 757) < 24) continue; // no wall round the flower bed before the opera
+        const angle = Math.atan2(bx - ax, bz - az);
+        fences.push({ x, z, angle, length: len / n, site: Boolean(site) });
+        addBox(x, z, 0.3, len / n, angle);
+      }
+    }
+  }
+
+  const trees = [...points(map.trees), ...points(map.guessedTrees).filter((q) => !inView(q))].filter(([x, z]) => {
     const near = nearestRoad(x, z, 1);
     return !near || near.distance > near.road.width / 2;
   });
@@ -159,7 +185,7 @@ export function makeWorld(map) {
     for (let pass = 0; pass < 4; pass++) {
       let moved = false;
       for (const w of wallCells.get(key(Math.floor(p.x / CELL), Math.floor(p.z / CELL))) ?? []) {
-        if ((w[4] || w[5]) && !posts) continue;
+        if (((w[4] || w[5]) && !posts) || (w[6] && !hours.night)) continue;
         const [px, pz] = nearestOnLine(p.x, p.z, w[0], w[1], w[2], w[3]);
         const dx = p.x - px, dz = p.z - pz, d = Math.hypot(dx, dz), min = r + w[4];
         if (d >= min || d === 0) continue;
@@ -190,6 +216,30 @@ export function makeWorld(map) {
         if (t > 0 && t < best && u >= 0 && u <= 1) best = t;
       }
     return best;
+  }
+
+  // Does a house stand between a and b? Fences, trees and market stalls do not count.
+  function blocked(ax, az, bx, bz) {
+    const dx = bx - ax, dz = bz - az, steps = Math.ceil(Math.hypot(dx, dz) / 3);
+    for (let s = 0, last = -1; s <= steps; s++) {
+      const k = key(Math.floor((ax + (dx * s) / steps) / CELL), Math.floor((az + (dz * s) / steps) / CELL));
+      if (k === last) continue;
+      last = k;
+      for (const [x0, z0, x1, z1] of houseCells.get(k) ?? []) {
+        const ex = x1 - x0, ez = z1 - z0, det = dx * ez - dz * ex;
+        if (!det) continue;
+        const t = ((x0 - ax) * ez - (z0 - az) * ex) / det, u = ((x0 - ax) * dz - (z0 - az) * dx) / det;
+        if (t > 0 && t < 1 && u >= 0 && u <= 1) return true;
+      }
+    }
+    return false;
+  }
+  // Is something `wide` metres across at b completely behind houses, seen from a?
+  function hidden(ax, az, bx, bz, wide) {
+    const dx = bx - ax, dz = bz - az, d = Math.hypot(dx, dz);
+    if (d < wide + 6) return false;
+    const ox = (-dz / d) * wide * 0.5, oz = (dx / d) * wide * 0.5;
+    return blocked(ax, az, bx + ox, bz + oz) && blocked(ax, az, bx - ox, bz - oz) && blocked(ax, az, bx, bz);
   }
 
   // Take one step, sliding along walls. A step that would cross a wall or end up wedged in a gap is undone.
@@ -232,6 +282,7 @@ export function makeWorld(map) {
 
   const shops = [];
   for (let i = 0; i < map.shops.length; i += 3) shops.push([map.shops[i] / 10, map.shops[i + 1] / 10, map.shops[i + 2]]);
-  return { shops, wayTo, buildings, roads, water, islands, grass: map.grass.map(points), rail, trees, landmarks, names: map.names,
-    bounds: [x0, z0, x1, z1], bridge: { ...BRIDGE, length: bl, dir: bd }, addPost, collide, move, nearestRoad, sight, groundY };
+  const beyond = { houses: map.farHouses.map(([levels, flat]) => ({ levels, open: 0, flags: '1111', ring: points(flat) })), roads: map.farRoads.map(([width, flat]) => ({ width, line: points(flat) })), woods: map.woods.map(points) };
+  return { shops, wayTo, beyond, fences, buildings, roads, water, islands, grass: map.grass.map(points), rail, trees, landmarks, names: map.names,
+    bounds: [x0, z0, x1, z1], bridge: { ...BRIDGE, length: bl, dir: bd }, hours, addNightWall, addPost, collide, move, nearestRoad, sight, hidden, groundY };
 }

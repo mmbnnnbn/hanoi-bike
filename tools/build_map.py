@@ -22,13 +22,15 @@ OUT = ROOT / "data" / "hanoi.json"
 
 S, W, N, E = 21.0225, 105.8440, 21.0400, 105.8580
 ORIGIN = (21.0312, 105.8510)
+MARGIN = 300  # metres of real city drawn beyond the edge of the ride, so the streets do not end in a desert
 BOX = f"({S},{W},{N},{E})"
+WIDE = f"({S - 0.0028},{W - 0.003},{N + 0.0028},{E + 0.0052})"  # further to the east, to take in the river bank
 QUERY = "[out:json][timeout:90];(" + "".join(
-    f"{q}{BOX};"
+    f"{q}{WIDE if q.startswith(('way', 'relation')) else BOX};"
     for q in (
-        'way["building"]', 'relation["building"]', 'way["highway"]', 'way["natural"="water"]',
-        'relation["natural"="water"]', 'way["leisure"]', 'way["landuse"="grass"]',
-        'node["natural"="tree"]', 'way["natural"="tree_row"]', 'node["name"]', 'way["railway"]',
+        'way["building"]', 'relation["building"]', 'way["highway"]', 'way["natural"]',
+        'relation["natural"]', 'way["leisure"]', 'way["landuse"~"^(grass|flowerbed|construction)$"]',
+        'node["natural"="tree"]', 'node["name"]', 'way["railway"]', 'way["barrier"~"^(wall|fence)$"]', 'way["place"="square"]',
     )
 ) + ");out body geom;"
 
@@ -44,7 +46,8 @@ ROADS = {
 # Buildings the page draws with its own model instead of a plain block.
 LANDMARKS = {
     "Tháp Rùa": "turtle", "Nhà thờ Lớn": "cathedral", "Nhà hát Lớn": "opera",
-    "Ô Quan Chưởng": "gate", "Đền Ngọc Sơn": "temple",
+    "Ô Quan Chưởng": "gate", "Đền Ngọc Sơn": "temple", "Đền Bạch Mã": "whiteHorse",
+    "Nhà hát Múa rối nước Thăng Long": "puppet", "Tháp Bút": "penTower", "Tháp Hòa Phong": "hoaPhong",
 }
 
 
@@ -141,6 +144,29 @@ def along(line, step):
             yield ax + (bx - ax) * t, az + (bz - az) * t, (bx - ax) / (length or 1), (bz - az) / (length or 1)
 
 
+def near_box(p, far=MARGIN * 10):
+    return X0 - far <= p[0] <= X1 + far and Z0 - far <= p[1] <= Z1 + far
+
+
+def as_box(ring):
+    """The smallest rectangle round an outline: plenty for houses you only see from a distance."""
+    p = np.array(ring, float)
+    best = None
+    for (ax, az), (bx, bz) in zip(ring, ring[1:] + ring[:1]):
+        length = math.hypot(bx - ax, bz - az)
+        ux, uz = (bx - ax) / length, (bz - az) / length
+        s, t = p @ (ux, uz), p @ (-uz, ux)
+        area = np.ptp(s) * np.ptp(t)
+        if best is None or area < best[0]:
+            corners = [(s.min(), t.min()), (s.max(), t.min()), (s.max(), t.max()), (s.min(), t.max())]
+            best = area, [(round(a * ux - b * uz), round(a * uz + b * ux)) for a, b in corners]
+    return clean_ring(best[1])
+
+
+def chance(x, z):
+    return (int(x) * 73856093 ^ int(z) * 19349663) * 2654435761 % 2**32 / 2**32
+
+
 def inside_box(p):
     return X0 <= p[0] <= X1 and Z0 <= p[1] <= Z1
 
@@ -157,6 +183,108 @@ TRADE = {
 }
 
 
+SOUTH = 2300  # beyond this lies the French-built part, with wide streets, garden walls and big trees
+
+
+def guess_street_sides(buildings, roads, rails, road_edge, keep_clear, landmarks, trees):
+    """Some blocks have houses that nobody has drawn on the map yet. Fill bare street sides: row houses in the old quarter, garden walls in the south."""
+    taken = (grid > 0) | (road_edge < 1.2)
+
+    def block(x, z, metres):
+        c, r, n = int((x - X0) // CELL), int((z - Z0) // CELL), int(metres * 10 / CELL)
+        taken[max(0, r - n):r + n + 1, max(0, c - n):c + n + 1] = True
+
+    houses = grid.copy()
+    for ring in keep_clear:
+        stamp(ring, -1)
+    taken |= grid < 0
+    grid[:] = houses
+    for line, metres in [(r["line"], r["width"] / 2 + 0.8) for r in roads if r["kind"] in (2, 3)] + [(line, 5) for line in rails]:
+        for x, z, _, _ in along(line, 10):
+            block(x, z, metres)
+    for x, z in trees:
+        block(x, z, 1)
+    for ring in landmarks.values():
+        block(*(sum(c) / len(ring) for c in zip(*ring)), 60)
+
+    def free(x, z, dx, dz, nx, nz, half, depth):
+        for s in range(-half, half + 1, 5):
+            for o in range(2, depth + 1, 5):
+                c, r = int((x + dx * s + nx * o - X0) // CELL), int((z + dz * s + nz * o - Z0) // CELL)
+                if not (0 <= r < grid.shape[0] and 0 <= c < grid.shape[1]) or taken[r, c]:
+                    return False
+        return True
+
+    walls, count = [], 0
+    for road in roads:
+        if road["kind"] > 1 or road["width"] < 3.5:
+            continue
+        for x, z, dx, dz in along(road["line"], 42):
+            for side in (-1, 1):
+                nx, nz, o = -dz * side, dx * side, road["width"] * 5 + 32
+                px, pz = x + nx * o, z + nz * o
+                luck = chance(px, pz)
+                if pz > SOUTH:
+                    if free(px, pz, dx, dz, nx, nz, 21, 50):
+                        walls.append([0, [(round(px - dx * 21), round(pz - dz * 21)), (round(px + dx * 21), round(pz + dz * 21))]])
+                    continue
+                depth = next((d for d in (130 + int(luck * 50), 70) if free(px, pz, dx, dz, nx, nz, 20, d + 8)), 0)
+                if not depth:
+                    continue
+                corners = [(-21, 0), (21, 0), (21, depth), (-21, depth)]
+                ring = clean_ring([(round(px + dx * s + nx * t), round(pz + dz * s + nz * t)) for s, t in corners])
+                buildings.append({"ring": ring, "levels": round(1.6 + luck * 3.2), "size": abs(area2(ring)) / 200, "open": 0})
+                stamp(ring, len(buildings))
+                np.logical_or(taken, grid == len(buildings), out=taken)
+                count += 1
+    return walls, count
+
+
+def guess_trees(real, roads, road_edge, keep_clear, landmarks):
+    """Only part of Hanoi's trees are on the map. Add likely ones: along pavements with room for them, and in yards inside the blocks."""
+    taken = np.zeros(grid.shape, bool)  # too close to another tree
+
+    def claim(x, z, metres):
+        c, r, n = int((x - X0) // CELL), int((z - Z0) // CELL), int(metres * 10 / CELL)
+        taken[max(0, r - n):r + n + 1, max(0, c - n):c + n + 1] = True
+
+    for x, z in real:
+        claim(x, z, 6)
+    for ring in landmarks.values():
+        claim(*(sum(c) / len(ring) for c in zip(*ring)), 45)
+    walls = grid > 0
+    for ring in keep_clear:
+        stamp(ring, -1)  # the grid is not used for houses after this
+    clear, walls = grid < 0, walls | (grid < 0)
+    room = ~walls  # at least 3 m from any wall
+    for axis in (0, 1):
+        room = np.logical_and.reduce([np.roll(room, k, axis) for k in range(-6, 7)])
+    out = []
+
+    def free(x, z):
+        c, r = int((x - X0) // CELL), int((z - Z0) // CELL)
+        return 0 <= r < grid.shape[0] and 0 <= c < grid.shape[1] and not taken[r, c] and not walls[r, c] and not clear[r, c] and (r, c)
+
+    for r in roads:
+        if r["kind"] > 1 or r["width"] < 4.5:
+            continue
+        for x, z, dx, dz in along(r["line"], 95):
+            for side in (-1, 1):
+                nx, nz, o = -dz * side, dx * side, r["width"] * 5 + 10
+                px, pz, spot = x + nx * o, z + nz * o, None
+                if chance(px, pz) < (0.85 if pz > SOUTH else 0.4) and (spot := free(px, pz)) and road_edge[spot] > 0.7 and free(px + nx * 18, pz + nz * 18):
+                    out.append((round(px), round(pz)))
+                    claim(px, pz, 6)
+    for r in range(0, grid.shape[0], 14):
+        for c in range(0, grid.shape[1], 14):
+            x, z = X0 + c * CELL + chance(c, r) * 40, Z0 + r * CELL + chance(r, c) * 40
+            spot = free(x, z)
+            if spot and room[spot] and road_edge[spot] > 5 and chance(x, z) < 0.35:
+                out.append((round(x), round(z)))
+                claim(x, z, 9)
+    return out
+
+
 def main():
     if "--download" in sys.argv:
         body = urllib.parse.urlencode({"data": QUERY}).encode()
@@ -169,6 +297,7 @@ def main():
 
     buildings, landmarks, water, islands, grass, trees = [], {}, [], [], [], []
     roads, rails, names, shops = [], [], [], []
+    far_houses, far_roads, woods, fences, squares, parks = [], [], [], [], [], []
 
     for e in elements:
         t = e.get("tags", {})
@@ -185,6 +314,9 @@ def main():
             for ring in outlines(e)[0]:
                 cx, cz = (sum(c) / len(ring) for c in zip(*ring))
                 if not inside_box((cx, cz)):
+                    if near_box((cx, cz), MARGIN * 10) and abs(area2(ring)) / 200 > 25 and t["building"] not in ("roof", "construction", "bridge"):
+                        guess = chance(cx, cz)
+                        far_houses.append([max(1, round(number(t.get("building:levels")) or 2 + guess * 3.6)), as_box(ring)])
                     continue
                 if t.get("name") in LANDMARKS:
                     landmarks[LANDMARKS[t["name"]]] = ring
@@ -203,7 +335,17 @@ def main():
             outer, inner = outlines(e)
             water += outer
             islands += inner
-        elif t.get("landuse") == "grass" or t.get("leisure") == "garden":
+        elif t.get("natural") in ("wood", "scrub", "grassland", "wetland"):
+            woods += outlines(e)[0]
+        elif t.get("barrier") or t.get("landuse") == "construction":  # building sites have a tall metal fence round them
+            line = [xz(p) for p in e["geometry"]]
+            if any(inside_box(p) for p in line):
+                fences.append([int("landuse" in t), line])
+        elif t.get("place") == "square" or t.get("highway") and t.get("area") == "yes":
+            squares += outlines(e)[0]
+        elif t.get("leisure") in ("park", "playground", "pitch"):
+            parks += outlines(e)[0]
+        elif t.get("landuse") in ("grass", "flowerbed") or t.get("leisure") == "garden":
             grass += outlines(e)[0]
         elif t.get("natural") == "tree_row":
             trees += [(round(x), round(z)) for x, z, _, _ in along([xz(p) for p in e["geometry"]], 80) if inside_box((x, z))]
@@ -221,6 +363,8 @@ def main():
             if name and name not in names:
                 names.append(name)
             line = [xz(p) for p in e["geometry"]]
+            if kind < 2 and not all(inside_box(p) for p in line) and any(near_box(p) for p in line):
+                far_roads.append([width, line])
             if e["geometry"] and t.get("oneway") == "-1":
                 line.reverse()
             piece = []
@@ -277,6 +421,10 @@ def main():
         c, q = int((x - X0) // CELL), int((z - Z0) // CELL)
         return float(road_edge[q, c]) if 0 <= q < grid.shape[0] and 0 <= c < grid.shape[1] else 99.0
 
+    keep_clear = squares + parks + water + grass + woods + [f[1] for f in fences if f[0]]
+    walls, guessed_houses = guess_street_sides(buildings, roads, rails, road_edge, keep_clear, landmarks, trees)
+    fences += walls
+
     # Mark each wall: 0 touches a neighbour, 1 open, 2 shop front, 3 shop front with room for parked bikes.
     out_buildings = []
     for i, b in enumerate(buildings):
@@ -298,13 +446,16 @@ def main():
         out_buildings.append([b["levels"], b["open"], flags, flat])
 
     trees = [t for t in dict.fromkeys(trees) if not at(*t)]
+    guessed = guess_trees(trees, roads, road_edge, squares + water + [f[1] for f in fences if f[0]], landmarks)
     flat = lambda ring: [c for p in ring for c in p]
     data = {
         "source": "OpenStreetMap contributors, ODbL 1.0", "date": source["osm3s"]["timestamp_osm_base"],
         "bounds": [X0, Z0, X1, Z1], "names": names, "buildings": out_buildings,
         "roads": [[r["kind"], r["width"], r["name"], r["oneway"], flat(r["line"])] for r in roads],
         "water": [flat(r) for r in water], "islands": [flat(r) for r in islands], "grass": [flat(r) for r in grass],
-        "rails": [flat(r) for r in rails], "trees": flat(trees),
+        "rails": [flat(r) for r in rails], "trees": flat(trees), "guessedTrees": flat(guessed),
+        "woods": [flat(r) for r in woods], "fences": [[k, flat(line)] for k, line in fences],
+        "farHouses": [[n, flat(r)] for n, r in far_houses], "farRoads": [[w, flat(line)] for w, line in far_roads],
         "shops": shops, "landmarks": {k: flat(v) for k, v in landmarks.items()},
     }
     OUT.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf8")
@@ -312,8 +463,8 @@ def main():
     fronts = sum(b[2].count("2") + b[2].count("3") for b in out_buildings)
     assert len(out_buildings) > 5000 and fronts > 2000 and set(landmarks) == set(LANDMARKS.values()), "map looks incomplete"
     assert all(area2(b["ring"]) > 0 for b in buildings), "an outline runs the wrong way round"
-    print(f"{len(out_buildings)} buildings ({sum(b['open'] for b in buildings)} with a passage), {fronts} shop fronts, "
-          f"{len(roads)} roads, {len(trees)} trees, {OUT.stat().st_size / 1e6:.2f} MB")
+    print(f"{len(out_buildings)} buildings ({guessed_houses} of them guessed, {len(walls)} pieces of guessed wall, {sum(b['open'] for b in buildings)} with a passage), {fronts} shop fronts, "
+          f"{len(roads)} roads, {len(trees)} trees and {len(guessed)} guessed ones, {len(far_houses)} houses beyond the edge, {len(woods)} woods, {len(fences)} fences, {OUT.stat().st_size / 1e6:.2f} MB")
 
 
 if __name__ == "__main__":

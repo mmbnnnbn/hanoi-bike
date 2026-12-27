@@ -87,8 +87,9 @@ export function makeSound() {
       for (const f of folk) { const d = Math.hypot(f.x - p.x, f.z - p.z); if (d < best && f !== still) { best = d; who = f; } }
       if (!who) { talkAt = time + 0.4; return null; }
       const wanted = kinds ?? (who.beer ? ['beer', 'beer', 'chat'] : who.clip === 'walk' ? ['chat', 'hello'] : who.sells ? ['sell'] : ['chat', 'sell', 'chat', 'hello']), kind = wanted[Math.floor(Math.random() * wanted.length)];
-      const fits = lines.filter((l) => l.kind === kind && (l.who === 'f') === (who.who % 2 === 0));
-      const line = (fits.length ? fits : lines.filter((l) => l.kind === 'chat' && (l.who === 'f') === (who.who % 2 === 0))).sort((a, b) => (heard.get(a.id) ?? -1) - (heard.get(b.id) ?? -1) + (Math.random() - 0.5) * 20)[0];
+      const ready = lines.filter((l) => clips[`say-${l.id}`]), fits = ready.filter((l) => l.kind === kind && (l.who === 'f') === (who.who % 2 === 0));
+      const line = (fits.length ? fits : ready.filter((l) => l.kind === 'chat' && (l.who === 'f') === (who.who % 2 === 0))).sort((a, b) => (heard.get(a.id) ?? -1) - (heard.get(b.id) ?? -1) + (Math.random() - 0.5) * 20)[0];
+      if (!line) { talkAt = time + 0.4; return null; } // that voice is still loading
       heard.set(line.id, time);
       still = who;
       const clip = clips[`say-${line.id}`];

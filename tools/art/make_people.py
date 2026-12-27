@@ -7,7 +7,7 @@ from mathutils import kdtree
 SRC, OUT, *PREVIEW = sys.argv[sys.argv.index('--') + 1:]
 SCALE = .1  # MakeHuman works in decimetres
 WALK, TALK, SIT = 12, 4, 2
-CLIPS = {'walk': [0, WALK], 'talk': [WALK, TALK], 'sit': [WALK + TALK, SIT], 'moto': [WALK + TALK + SIT, 1]}
+CLIPS = {'walk': [0, WALK], 'talk': [WALK, TALK], 'sit': [WALK + TALK, SIT], 'moto': [WALK + TALK + SIT, 1], 'back': [WALK + TALK + SIT + 1, 1], 'photo': [WALK + TALK + SIT + 2, 1], 'dance': [WALK + TALK + SIT + 3, 4]}
 PEDAL, STEER = 12, 3  # the player's rider: 12 pedal positions for each of 3 handlebar positions
 
 #            sex/age         skin             clothes                shoes     hair          shirt      pattern   trousers  hair colour
@@ -200,6 +200,14 @@ def poses(H, T):
         return p
     for f in range(SIT): p = seat((0, .37, 0), 14 + f * 5, [(.16, .60 + f * .06, .36), (-.14, .58, .34)], [(.13, .09, .36), (-.14, .09, .33)], .3, (.3, 1, .4), 30); p.rot('head', (0, 1, 0), 14 - 26 * f); out.append(p)
     out.append(seat((0, .86, -.30), 9, [(.33, 1.03, .27), (-.33, 1.03, .27)], [(.18, .40, .10), (-.18, .40, .10)], .6, (.35, .4, 1)))
+    out.append(seat((0, .93, -.66), 3, [(.15, 1.02, -.34), (-.15, 1.02, -.34)], [(.21, .42, -.36), (-.21, .42, -.36)], .4, (.6, .4, 1), 30))  # on the back of a motorbike
+    p = stand(H, T, (2, -2), (4, 4), (0, 0), (18, 18))  # taking a picture
+    for s in 'LR': q = sideof(s); p.reach(f'upperarm01.{s}', f'lowerarm01.{s}', f'wrist.{s}', p.at['head'] + [q * .9, .1, 3.6], (q, -1.2, 0)); p.curl(s, 30)
+    out.append(p)
+    for f, (up, bend) in enumerate(((0, 8), (62, 3), (0, 8), (-62, 26))):  # morning exercises in the square
+        side = 1 if f == 0 else -1 if f == 2 else 0; p = stand(H, T, (bend * .6, bend * .6), (bend, bend), (0, 0), (18, 18)); a = math.radians(up)
+        for s in 'LR': q = sideof(s); tip = p.at[f'upperarm01.{s}'] + np.array([q * math.cos(a) * 5, math.sin(a) * 5 + side * q * 1.4, .8]); p.aim(f'upperarm01.{s}', f'lowerarm01.{s}', tip); p.aim(f'lowerarm01.{s}', f'wrist.{s}', tip + [-q * 1.5 * abs(math.sin(a)), 0, .4])
+        p.rot('spine03', (0, 0, 1), 9 * side); out.append(p)
     return out, seat
 def save(P, U, F, frames, name):
     lo = min(q.min() for q in frames) * SCALE; hi = max(q.max() for q in frames) * SCALE; n = len(P); weld = {}; same = np.array([weld.setdefault(tuple(np.round(p, 3)), i) for i, p in enumerate(P)]); data = np.zeros((len(frames), n, 4), 'i2')
@@ -225,7 +233,7 @@ for i, who in enumerate(PEOPLE):
                 t = f / PEDAL * math.tau; feet = [(q * .12, .3 + math.cos(t + (math.pi if q > 0 else 0)) * .165 + .085, math.sin(t + (math.pi if q > 0 else 0)) * .165 - .07) for q in (1, -1)]
                 gx, gz = .27, -.23; hands = [(q * gx * math.cos(a) + gz * math.sin(a), 1.045, .44 - q * gx * math.sin(a) + gz * math.cos(a)) for q in (1, -1)]
                 made.append(seat((0, .965, -.2), 17, hands, feet, .6, (.12, .3, 1)))
-    frames = [p.skin(P, G) for p in made]; head = [((p.at['head'] * SCALE).round(3).tolist()) for p in made[-1:]]; r = save(P, U, F, frames, f"person{i}{far}")
+    frames = [p.skin(P, G) for p in made]; head = [((p.at['head'] * SCALE).round(3).tolist()) for p in made[CLIPS['moto'][0]:][:1] or made[-1:]]; r = save(P, U, F, frames, f"person{i}{far}")
     if far: info[i][far] = r; continue
     r['head'] = head[0]; r['height'] = round(float(P[:, 1].max() * SCALE), 2); info.append(r); print('person', i, r, flush=True)
     a = sheet(who); im = bpy.data.images.new('s', SHEET, SHEET, alpha=True); im.pixels.foreach_set(a.ravel()); im.filepath_raw = f'{OUT}/person{i}.png'; im.file_format = 'PNG'; im.save(); shown.append((F, U, frames, im))

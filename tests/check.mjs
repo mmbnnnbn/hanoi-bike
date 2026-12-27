@@ -41,4 +41,8 @@ for (const b of world.buildings.filter((b) => !b.open)) {
 }
 assert.ok(tried > 1000);
 assert.equal(through, 0, `${through} walls let the bike through`);
+// Houses hide what is behind them, and only that: the next street is hidden, the far end of your own street is not.
+assert.equal(world.hidden(36, -138, 30, -153, 5), false);
+assert.equal(world.hidden(291, -190, 290, -130, 5), false);
+assert.equal(world.hidden(291, -160, 95, -160, 5), true);
 console.log(`ok: all ${PLACES.length} places reachable, none of ${tried} walls leak (${queue.length} spots explored)`);

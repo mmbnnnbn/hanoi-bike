@@ -2,12 +2,14 @@
 import * as THREE from 'three';
 import { buildCity } from './city.js';
 import { file } from './files.js';
+import { makeLife } from './life.js';
 import { makeMap } from './map.js';
+import { makeGlow } from './market.js';
 import { bicycle } from './models.js';
-import { loadPeople, makeCast, makeRider } from './people.js';
+import { loadPeople, makeCast, makeKing, makeRider } from './people.js';
 import { makeShade } from './shade.js';
 import { makeSound } from './sound.js';
-import { loadPictures, skyPicture } from './textures.js';
+import { loadPictures, night, skyPicture } from './textures.js';
 import { makeTraffic, makeWalkers } from './traffic.js';
 import { PLACES, START, makeWorld } from './world.js';
 
@@ -37,10 +39,13 @@ sunlight.castShadow = true;
 sunlight.shadow.mapSize.setScalar(touch ? 1024 : 2048);
 Object.assign(sunlight.shadow.camera, { left: -65, right: 65, top: 65, bottom: -65, near: 1, far: 260 });
 sunlight.shadow.normalBias = 0.12;
+sunlight.shadow.bias = -0.0012;
 // Skylight from the other side, so walls facing different ways are never the same shade.
 const skylight = new THREE.DirectionalLight('#bcd6f2', 0.95);
 skylight.position.set(0.8, 0.35, -0.5);
-scene.add(sunlight, sunlight.target, skylight, new THREE.HemisphereLight('#cfe2f2', '#a08a6c', 1.3));
+const ambient = new THREE.HemisphereLight('#cfe2f2', '#a08a6c', 1.3), lantern = modest ? null : new THREE.PointLight('#ffd9a0', 0, 26, 1.5); // the lantern: light around you at night
+scene.add(sunlight, sunlight.target, skylight, ambient);
+if (lantern) scene.add(lantern);
 
 const oops = (text) => (error) => { $('loading').textContent = text; throw error; };
 const [map, parts] = await Promise.all([
@@ -50,13 +55,14 @@ const [map, parts] = await Promise.all([
 const sky = { haze: HAZE, turn: 0.595 - Math.atan2(SUN.z, SUN.x) / (Math.PI * 2) };
 
 const dome = new THREE.Mesh(new THREE.SphereGeometry(1400, 24, 12), new THREE.ShaderMaterial({
-  side: THREE.BackSide, depthWrite: false, depthTest: false, uniforms: { photo: { value: skyPicture() }, turn: { value: sky.turn }, haze: { value: HAZE } },
+  side: THREE.BackSide, depthWrite: false, depthTest: false, uniforms: { photo: { value: skyPicture() }, turn: { value: sky.turn }, haze: { value: HAZE }, night },
   vertexShader: 'varying vec3 d; void main() { d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
-  fragmentShader: `varying vec3 d; uniform sampler2D photo; uniform float turn; uniform vec3 haze;
+  fragmentShader: `varying vec3 d; uniform sampler2D photo; uniform float turn, night; uniform vec3 haze;
     void main() {
       vec3 v = normalize(d); float up = max(v.y, 0.);
       vec3 c = texture2D(photo, vec2(atan(v.z, v.x) / 6.28319 + turn, asin(up) / 1.5708)).rgb;
       c = mix(haze, c * (1.25 + 1.6 * c), smoothstep(-.02, .3, up) * .92);
+      if (night > 0.) { vec3 star = floor(v * 190.); float s = fract(sin(dot(star, vec3(12.99, 78.23, 37.7))) * 43758.5); c = mix(c, vec3(.012, .017, .036) + c * vec3(.035, .04, .06) + vec3(.13, .075, .05) * pow(1. - up, 7.) + step(.9988, s) * up * .5, night); } // the glow of the city on the clouds
       gl_FragColor = vec4(c, 1.);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
@@ -66,8 +72,13 @@ dome.renderOrder = -20;
 scene.add(dome);
 
 const world = makeWorld(map), city = buildCity(world, SUN, sky, !touch, !modest);
-scene.add(city.scene);
-const traffic = makeTraffic(world, touch ? 26 : 48), walkers = makeWalkers(world, touch ? 18 : 44), cast = makeCast(parts, scene), rider = makeRider(parts), sound = makeSound();
+scene.add(city.scene, makeKing(parts));
+const [bikes, cars, cyclos, onFoot] = touch ? [44, 7, 3, 45] : modest ? [70, 12, 4, 80] : [110, 20, 6, 140];
+const traffic = makeTraffic(world, bikes, cars, cyclos), walkers = makeWalkers(world, onFoot), cast = makeCast(parts, scene), rider = makeRider(parts), sound = makeSound();
+const life = makeLife(scene, { steam: city.pots, leaves: touch ? 70 : 150, birds: [
+  [134, 340, 14, 24], [40, -300, 10, 27], [-160, 250, 8, 38], [640, 740, 10, 26], [-230, -650, 8, 27], [420, 330, 9, 25], // circling: lake, Old Quarter, cathedral, opera, market, park
+  [336, 420, 16, 0], [-172, 254, 12, 0], [648, 764, 14, 0], [240, 90, 12, 0], [235, 330, 12, 0], [36, 420, 12, 0], [225, 560, 10, 0], [124, -705, 8, 0], // pecking on the squares and beside the lake
+] });
 const bike = bicycle(), lean = new THREE.Group();
 lean.add(bike, rider);
 scene.add(lean);
@@ -87,6 +98,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyR') toRoad();
   if (e.code === 'KeyM') openMap();
   if (e.code === 'KeyN') mute();
+  if (e.code === 'KeyT') evening(!night.value);
 });
 addEventListener('keyup', (e) => held.delete(`key-${e.code}:${KEYS[e.code]}`));
 addEventListener('blur', () => held.clear());
@@ -114,6 +126,31 @@ function mute() {
   $('mute').setAttribute('aria-pressed', off);
 }
 $('mute').addEventListener('click', mute);
+const beams = makeGlow(420);
+scene.add(beams);
+let daylight = 240; // seconds of riding until it gets dark, and then until it is light again
+function evening(on) {
+  city.evening(on);
+  HAZE.set(on ? '#1b1820' : '#dfe0d6');
+  scene.fog.color.copy(HAZE);
+  sunlight.color.set(on ? '#9db4e8' : '#ffe2b4'); sunlight.intensity = on ? 0.32 : 3.3;
+  skylight.intensity = on ? 0.1 : 0.95;
+  ambient.color.set(on ? '#5d6c9c' : '#cfe2f2'); ambient.groundColor.set(on ? '#8a5f38' : '#a08a6c'); ambient.intensity = on ? 0.62 : 1.3;
+  if (lantern) lantern.intensity = on ? 26 : 0;
+  beams.visible = on;
+  daylight = 240;
+  if (riding) {
+    traffic.refill(); walkers.refill();
+    if (world.collide({ x: p.x, z: p.z }, 0.42)) toRoad(); // the stalls have just been put up here
+    $('view').animate([{ opacity: 0 }, { opacity: 1 }], 1200);
+    toast(on ? 'The night market is open' : 'Good morning, Hanoi', on ? 'Chợ đêm Hàng Đào. Look for the ! on the map' : 'The night market has closed for the day');
+    atlas.drawSmall();
+  }
+  parkedAt = null;
+  $('night').textContent = on ? '☀️' : '🌙';
+  $('night').setAttribute('aria-label', on ? 'Ride by day' : 'Ride at night');
+}
+$('night').addEventListener('click', () => evening(!night.value));
 let speaker = null, speechEnds = 0;
 const above = new THREE.Vector3();
 function speak(kinds, folk = [...near.folk, ...walkers.all]) {
@@ -136,14 +173,16 @@ function placeSpeech() { // keeps the words above the head of whoever is talking
 const p = { x: 0, z: 0, angle: 0, v: 0, steer: 0, lean: 0, rolled: 0, pedal: 0, y: 0 };
 let slow = false, skip = false, shade = modest ? null : makeShade(renderer, scene, camera);
 const eye = new THREE.Vector3(), look = new THREE.Vector3();
+// The middle of the road, or beside it when market stalls stand there.
+const roomOn = (road) => [0, 2.9, -2.9].map((o) => ({ x: road.x - road.dz * o, z: road.z + road.dx * o })).find((s) => !world.collide({ ...s }, 0.6));
 function placeOn(road, flip = false) {
-  Object.assign(p, { x: road.x, z: road.z, angle: Math.atan2(road.dx, road.dz) + (flip ? Math.PI : 0), v: 0, steer: 0 });
+  Object.assign(p, roomOn(road) ?? { x: road.x, z: road.z }, { angle: Math.atan2(road.dx, road.dz) + (flip ? Math.PI : 0), v: 0, steer: 0 });
   eye.set(p.x - Math.sin(p.angle) * 9, 4, p.z - Math.cos(p.angle) * 9);
 }
 function toRoad() { // back to the nearest street that has room
   for (let r = 0; r < 90; r += 4) for (let a = 0; a < 6.28; a += 0.5) {
     const road = world.nearestRoad(p.x + Math.cos(a) * r, p.z + Math.sin(a) * r, 1);
-    if (road && !world.collide({ x: road.x, z: road.z }, 0.6)) return placeOn(road);
+    if (road && roomOn(road)) return placeOn(road, Math.sin(p.angle) * road.dx + Math.cos(p.angle) * road.dz < 0); // keep going the same way
   }
 }
 const first = world.nearestRoad(START.x, START.z, 1);
@@ -183,16 +222,18 @@ function drawPeople() {
   const flat = Math.hypot(facing.x, facing.z), dx = facing.x / flat, dz = facing.z / flat;
   const wide = Math.tan((camera.fov * Math.PI) / 360) * camera.aspect * 1.25;
   const ahead = (q, room) => { const x = q.x - eyes.x, z = q.z - eyes.z, on = x * dx + z * dz; return on > -room && Math.abs(x * dz - z * dx) < room + Math.max(0, on) * wide; }; // could it be on screen?
+  // Not behind houses? Looked up again every eighth frame; `wide` leaves room to come round a corner without popping up.
+  const inSight = (q, wide = 5) => { if (((q.look = (q.look ?? Math.floor(Math.random() * 8)) + 1) & 7) === 0 || q.away === undefined) q.away = world.hidden(eyes.x, eyes.z, q.x, q.z, wide); return !q.away; };
   if (!parkedAt || Math.hypot(parkedAt.x - focus.x, parkedAt.z - focus.z) > 4 || parkedAt.dx * dx + parkedAt.dz * dz < 0.97) {
     parkedAt = { x: focus.x, z: focus.z, dx, dz };
     const within = (list, reach) => list.filter((q) => Math.abs(q.x - focus.x) < reach && Math.abs(q.z - focus.z) < reach);
-    near.folk = within(folk, 75 * detail);
-    cast.park(within(parked, slow ? 65 : 150 * detail).filter((q) => ahead(q, 14)).map((q) => q.is), focus, slow ? 0.45 : 1);
+    near.folk = within(folk, 75 * detail).filter((f) => f.when !== 'night' || night.value);
+    cast.park(within(parked, slow ? 65 : 150 * detail).filter((q) => ahead(q, 14) && !world.hidden(eyes.x, eyes.z, q.x, q.z, 10)).map((q) => q.is), focus, slow ? 0.45 : 1);
   }
   for (const f of near.folk) f.phase = clockNow * f.pace + f.start;
-  cast.draw([...near.folk, ...walkers.all].filter((q) => ahead(q, 5)), traffic.all.filter((q) => ahead(q, 6)), eyes, slow ? 0.4 : 1);
+  cast.draw([...near.folk, ...walkers.all].filter((q) => ahead(q, 5) && inSight(q)), traffic.all.filter((q) => ahead(q, 6) && inSight(q)), eyes, slow ? 0.4 : 1);
 }
-const folk = city.folk.map(([x, z, angle, clip, who, beer], i) => ({ x, z, angle, clip, who, beer, sells: who === 2 && clip === 'talk', shade: i % 8, start: (i * 0.37) % 1, pace: clip === 'sit' ? 0.13 : 0.3 }));
+const folk = city.folk.map(([x, z, angle, clip, who, beer, when, sells], i) => ({ x, z, angle, clip, who, beer, when, sells: sells || (who === 2 && clip === 'talk'), shade: i % 8, start: clip === 'dance' ? 0 : (i * 0.37) % 1, pace: { sit: 0.13, photo: 0, dance: 0.36 }[clip] ?? 0.3 }));
 const parked = city.parked.map((is) => ({ x: is[0], z: is[1], is }));
 
 const quiet = () => { const d = Math.hypot((p.x - 134) / 0.45, p.z - 270); return Math.max(0, Math.min(1, (430 - d) / 90)); }; // 1 beside the lake
@@ -226,7 +267,18 @@ function draw(dt, time) {
   sunlight.target.position.set(Math.round((at.x + Math.sin(p.angle) * 25 * riding) / 4) * 4, 0, Math.round((at.z + Math.cos(p.angle) * 25 * riding) / 4) * 4);
   sunlight.position.copy(sunlight.target.position).addScaledVector(SUN, 120);
   drawPeople();
-  city.update(riding ? p.x : camera.position.x, riding ? p.z : camera.position.z, time, riding ? detail : 2);
+  life(p, camera.position, time, riding);
+  if (night.value) { // headlights, tail lights and the lamp on your own bicycle
+    beams.clear();
+    if (lantern) lantern.position.set(at.x + Math.sin(p.angle) * 3, p.y + 3.4, at.z + Math.cos(p.angle) * 3);
+    if (riding) beams.add1(p.x + Math.sin(p.angle) * 4.6, p.y + 0.07, p.z + Math.cos(p.angle) * 4.6, 3.4, 0.4, 0.34, 0.22, true);
+    for (const r of traffic.all) if (r.kind < 4 && r.road) {
+      const s = Math.sin(r.angle), c = Math.cos(r.angle), y = r.wide > 0.6 ? 0.72 : 0.88;
+      for (const o of r.wide > 0.6 ? [-0.6, 0.6] : [0]) { beams.add1(r.x + s * r.long + c * o, y, r.z + c * r.long - s * o, 0.42, 1, 0.92, 0.72); beams.add1(r.x - s * r.long + c * o, y, r.z - c * r.long - s * o, 0.24, 0.9, 0.05, 0.03); }
+      beams.add1(r.x + s * (r.long + 3.6), 0.07, r.z + c * (r.long + 3.6), 3.2, 0.24, 0.21, 0.14, true);
+    }
+  }
+  city.update(riding ? p.x : camera.position.x, riding ? p.z : camera.position.z, time, riding ? detail : 2, riding ? camera.position : null);
   if (shade) shade.render(); else renderer.render(scene, camera);
 }
 
@@ -247,7 +299,7 @@ function lookAround() {
   else if (p.x > 0 && p.x < 290 && p.z > -60 && p.z < 600) $('street').textContent = 'Hồ Hoàn Kiếm';
   $('speed').textContent = Math.round(Math.abs(p.v) * 3.6);
   for (const q of PLACES) {
-    if (found.has(q.name) || Math.hypot(q.x - p.x, q.z - p.z) > q.r) continue;
+    if (found.has(q.name) || (q.night && !night.value) || Math.hypot(q.x - p.x, q.z - p.z) > q.r) continue;
     found.add(q.name);
     try { localStorage.setItem('hanoi-bike-found', JSON.stringify([...found])); } catch { /* not saved, still counts today */ }
     count();
@@ -279,14 +331,16 @@ function resize() {
 addEventListener('resize', resize);
 resize();
 
-$('start').addEventListener('click', () => {
+function begin() {
   document.body.classList.add('riding');
   riding = true;
+  traffic.refill(); walkers.refill();
   Object.assign(scene.fog, { near: 70, far: touch ? 480 : 640 });
   held.clear();
-  $('start').blur();
+  document.activeElement.blur();
   sound.start().catch((error) => console.warn('No sound:', error)); // the ride works without it
-});
+}
+$('start').addEventListener('click', begin);
 $('share').addEventListener('click', async () => { // phones open their own share menu; computers copy the link
   const url = location.origin + location.pathname;
   try {
@@ -300,7 +354,7 @@ count();
 
 const timer = new THREE.Timer();
 timer.connect(document);
-let strikes = 0, ticked = 0, frames = 0, clock = 0, slowest = 0, sinceLook = 0, lastHorn = -9;
+let strikes = 0, ticked = 0, frames = 0, clock = 0, slowest = 0, sinceLook = 0, lastHorn = -9, nextHorn = 4;
 const game = (window.game = { p, found, world, renderer, sound, atlas, traffic, walkers, near, camera, scene, fps: 0, slowest: 0, get level() { return { shade: Boolean(shade), slow, sharpness, detail }; } }); // for tests and curious people
 renderer.setAnimationLoop(() => {
   timer.update();
@@ -308,6 +362,7 @@ renderer.setAnimationLoop(() => {
   clockNow = time;
   if (riding && !$('atlas').open) {
     ride(dt);
+    if ((daylight -= dt) < 0) evening(!night.value);
     const bump = traffic.update(dt, p), step = walkers.update(dt, p);
     if (bump && time - lastHorn > 1.2) { lastHorn = time; p.v *= 0.4; horn(); }
     if (step && p.v > 1 && time - lastHorn > 1.2) { lastHorn = time; p.v *= 0.4; speak(['bump'], [step]); }
@@ -319,7 +374,12 @@ renderer.setAnimationLoop(() => {
       speak();
       sound.update(p, quiet(), traffic.all, time);
     }
-  } else if (!riding) walkers.update(dt, { x: camera.position.x, z: camera.position.z });
+    if (time > nextHorn) { // somebody somewhere is always hooting
+      nextHorn = time + 2.5 + Math.random() * 7;
+      const far = traffic.all.reduce((d, r) => Math.min(d, Math.hypot(r.x - p.x, r.z - p.z) + Math.random() * 40), 99), pitch = 380 + Math.random() * 90;
+      if (far < 60) for (const d of Math.random() < 0.6 ? [0, 0.16] : [0]) sound.tone('square', [pitch, pitch * 1.26], 0.012 * (1 - far / 70), 0.12, d);
+    }
+  } else if (!riding) { const at = { x: camera.position.x, z: camera.position.z, angle: 0 }; walkers.update(dt, at); traffic.update(dt, at); }
   draw(dt, time);
   placeSpeech();
   frames++;
@@ -345,6 +405,7 @@ city.update(0, 0, 0, 1e6);
 await (shade ? shade.prepare() : renderer.compileAsync(scene, camera));
 if (shade) shade.render(); else renderer.render(scene, camera);
 for (const o of culled) o.frustumCulled = true;
+evening(false);
 $('loading').remove();
 $('start').hidden = $('share').hidden = false;
 $('start').focus();
