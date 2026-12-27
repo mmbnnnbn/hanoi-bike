@@ -27,7 +27,12 @@ try {
 // Phones and graphics chips built into the processor get smaller pictures and no soft shade from the start.
 const gl = renderer.getContext(), chip = gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
 const modest = touch || (/Intel|SwiftShader|Basic Render|llvmpipe/i.test(chip) && !/Arc/.test(chip));
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
+// The last step for every pixel: film-like contrast, then warmer whites, amber instead of grey shadows, and slightly richer colours.
+THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace('vec3 CustomToneMapping( vec3 color ) { return color; }', `vec3 CustomToneMapping( vec3 color ) {
+  color = ACESFilmicToneMapping( color ); float l = dot( color, vec3( .3, .59, .11 ) );
+  return saturate( mix( vec3( l ), color, 1.1 ) * vec3( 1.04, 1., .92 ) + vec3( .02, .011, .003 ) * ( 1. - l ) );
+}`);
+renderer.toneMapping = THREE.CustomToneMapping;
 renderer.toneMappingExposure = 1.12;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -43,7 +48,7 @@ sunlight.shadow.bias = -0.0012;
 // Skylight from the other side, so walls facing different ways are never the same shade.
 const skylight = new THREE.DirectionalLight('#bcd6f2', 0.95);
 skylight.position.set(0.8, 0.35, -0.5);
-const ambient = new THREE.HemisphereLight('#cfe2f2', '#a08a6c', 1.3), lantern = modest ? null : new THREE.PointLight('#ffd9a0', 0, 26, 1.5); // the lantern: light around you at night
+const ambient = new THREE.HemisphereLight('#cfe2f2', '#a08a6c', 1.3), lantern = modest ? null : new THREE.PointLight('#ffb96e', 0, 26, 1.5); // the lantern: light around you at night
 scene.add(sunlight, sunlight.target, skylight, ambient);
 if (lantern) scene.add(lantern);
 
@@ -61,8 +66,8 @@ const dome = new THREE.Mesh(new THREE.SphereGeometry(1400, 24, 12), new THREE.Sh
     void main() {
       vec3 v = normalize(d); float up = max(v.y, 0.);
       vec3 c = texture2D(photo, vec2(atan(v.z, v.x) / 6.28319 + turn, asin(up) / 1.5708)).rgb;
-      c = mix(haze, c * (1.25 + 1.6 * c), smoothstep(-.02, .3, up) * .92);
-      if (night > 0.) { vec3 star = floor(v * 190.); float s = fract(sin(dot(star, vec3(12.99, 78.23, 37.7))) * 43758.5); c = mix(c, vec3(.012, .017, .036) + c * vec3(.035, .04, .06) + vec3(.13, .075, .05) * pow(1. - up, 7.) + step(.9988, s) * up * .5, night); } // the glow of the city on the clouds
+      c = mix(haze, c * (1.25 + 1.6 * c) * mix(vec3(1.16, .98, .8), vec3(1.), smoothstep(.05, .7, up)), smoothstep(-.02, .36, up) * .9); // golden low down, blue above
+      if (night > 0.) { vec3 star = floor(v * 190.); float s = fract(sin(dot(star, vec3(12.99, 78.23, 37.7))) * 43758.5); c = mix(c, vec3(.014, .016, .036) + c * vec3(.05, .042, .056) + vec3(.2, .1, .05) * pow(1. - up, 6.) + step(.9988, s) * up * .5, night); } // the glow of the city on the clouds
       gl_FragColor = vec4(c, 1.);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
@@ -131,11 +136,11 @@ scene.add(beams);
 let daylight = 240; // seconds of riding until it gets dark, and then until it is light again
 function evening(on) {
   city.evening(on);
-  HAZE.set(on ? '#1b1820' : '#dfe0d6');
+  HAZE.set(on ? '#271b1e' : '#f0dcba');
   scene.fog.color.copy(HAZE);
-  sunlight.color.set(on ? '#9db4e8' : '#ffe2b4'); sunlight.intensity = on ? 0.32 : 3.3;
-  skylight.intensity = on ? 0.1 : 0.95;
-  ambient.color.set(on ? '#5d6c9c' : '#cfe2f2'); ambient.groundColor.set(on ? '#8a5f38' : '#a08a6c'); ambient.intensity = on ? 0.62 : 1.3;
+  sunlight.color.set(on ? '#a9b2dc' : '#ffc67e'); sunlight.intensity = on ? 0.3 : 4; // by day the gold of late afternoon
+  skylight.color.set(on ? '#bcd6f2' : '#e6dcd2'); skylight.intensity = on ? 0.1 : 1.25;
+  ambient.color.set(on ? '#75688c' : '#f0e6da'); ambient.groundColor.set(on ? '#b06c34' : '#d3a06a'); ambient.intensity = on ? 0.8 : 1.95;
   if (lantern) lantern.intensity = on ? 26 : 0;
   beams.visible = on;
   daylight = 240;
@@ -271,11 +276,11 @@ function draw(dt, time) {
   if (night.value) { // headlights, tail lights and the lamp on your own bicycle
     beams.clear();
     if (lantern) lantern.position.set(at.x + Math.sin(p.angle) * 3, p.y + 3.4, at.z + Math.cos(p.angle) * 3);
-    if (riding) beams.add1(p.x + Math.sin(p.angle) * 4.6, p.y + 0.07, p.z + Math.cos(p.angle) * 4.6, 3.4, 0.4, 0.34, 0.22, true);
+    if (riding) beams.add1(p.x + Math.sin(p.angle) * 4.6, p.y + 0.07, p.z + Math.cos(p.angle) * 4.6, 3.6, 0.4, 0.27, 0.13, true);
     for (const r of traffic.all) if (r.kind < 4 && r.road) {
       const s = Math.sin(r.angle), c = Math.cos(r.angle), y = r.wide > 0.6 ? 0.72 : 0.88;
-      for (const o of r.wide > 0.6 ? [-0.6, 0.6] : [0]) { beams.add1(r.x + s * r.long + c * o, y, r.z + c * r.long - s * o, 0.42, 1, 0.92, 0.72); beams.add1(r.x - s * r.long + c * o, y, r.z - c * r.long - s * o, 0.24, 0.9, 0.05, 0.03); }
-      beams.add1(r.x + s * (r.long + 3.6), 0.07, r.z + c * (r.long + 3.6), 3.2, 0.24, 0.21, 0.14, true);
+      for (const o of r.wide > 0.6 ? [-0.6, 0.6] : [0]) { beams.add1(r.x + s * r.long + c * o, y, r.z + c * r.long - s * o, 0.42, 1, 0.84, 0.56); beams.add1(r.x - s * r.long + c * o, y, r.z - c * r.long - s * o, 0.24, 0.9, 0.05, 0.03); }
+      beams.add1(r.x + s * (r.long + 3.6), 0.07, r.z + c * (r.long + 3.6), 3.2, 0.26, 0.19, 0.1, true);
     }
   }
   city.update(riding ? p.x : camera.position.x, riding ? p.z : camera.position.z, time, riding ? detail : 2, riding ? camera.position : null);

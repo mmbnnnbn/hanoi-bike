@@ -284,5 +284,5 @@ export function makeWorld(map) {
   for (let i = 0; i < map.shops.length; i += 3) shops.push([map.shops[i] / 10, map.shops[i + 1] / 10, map.shops[i + 2]]);
   const beyond = { houses: map.farHouses.map(([levels, flat]) => ({ levels, open: 0, flags: '1111', ring: points(flat) })), roads: map.farRoads.map(([width, flat]) => ({ width, line: points(flat) })), woods: map.woods.map(points) };
   return { shops, wayTo, beyond, fences, buildings, roads, water, islands, grass: map.grass.map(points), rail, trees, landmarks, names: map.names,
-    bounds: [x0, z0, x1, z1], bridge: { ...BRIDGE, length: bl, dir: bd }, hours, addNightWall, addPost, collide, move, nearestRoad, sight, hidden, groundY };
+    bounds: [x0, z0, x1, z1], bridge: { ...BRIDGE, length: bl, dir: bd }, hours, addNightWall, addPost, collide, move, nearestRoad, sight, blocked, hidden, groundY };
 }

@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { night, BLADE_COUNT, SIGN_GRID, TILE, cityMaterial, signSheet, skyPicture, surface } from './textures.js';
 import { landmarks } from './landmarks.js';
-import { makeGlow, markets } from './market.js';
+import { lanterns, makeGlow, markets } from './market.js';
 import { balloons, baskets, bench, cafe, flowerBike, leafy, paint, pot, streetLamp, tree } from './models.js';
 import { hash } from './world.js';
 
@@ -568,14 +568,14 @@ export function buildCity(world, sun, sky, rich, lush) { // rich: everything tha
     const g = new THREE.CylinderGeometry(r, r * 1.25, h, 6).translate(0, h / 2, 0);
     return g.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: g.attributes.position.count }, () => grey.toArray()).flat(), 3));
   };
-  const market = markets(world, along, carts), glow = makeGlow(4000);
+  const market = markets(world, along, carts), glow = makeGlow(12000);
   for (const [x, z, angle, clip, who, when, sells] of market.folk) folk.push([x, z, angle, clip, who, false, when, sells]);
   const lampArm = new THREE.BoxGeometry(0.12, 0.07, 1.5).translate(0, 6.3, 0.75).toNonIndexed(), armSpots = poles.map(([x, z, angle]) => { const near = world.nearestRoad(x, z, 1); return [x, z, near ? Math.atan2(near.x - x, near.z - z) : angle]; });
   lampArm.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(lampArm.attributes.position.count * 3).fill(0.4), 3));
-  for (const [x, z, a] of armSpots) { const X = x + Math.sin(a) * 1.4, Z = z + Math.cos(a) * 1.4; glow.add1(X, 6.2, Z, 1.1, 1.1, 0.72, 0.36); glow.add1(X, 0.06, Z, 7.5, 0.2, 0.115, 0.045, true); }
-  for (const [x, z, a] of lamps) { for (const s of [-1, 1]) glow.add1(x + Math.cos(a) * 0.55 * s, 4.2, z - Math.sin(a) * 0.55 * s, 0.8, 1, 0.74, 0.42); glow.add1(x, 0.06, z, 7, 0.2, 0.12, 0.05, true); }
-  for (const [x, y, z] of market.bulbs) { glow.add1(x, y, z, 0.55, 0.42, 0.29, 0.15); glow.add1(x, 0.06, z, 3.4, 0.075, 0.047, 0.02, true); }
-  scene.add(market.always, market.evening, glow);
+  for (const [x, z, a] of armSpots) { const X = x + Math.sin(a) * 1.4, Z = z + Math.cos(a) * 1.4; glow.add1(X, 6.2, Z, 1.1, 1.1, 0.72, 0.36); glow.add1(X, 0.06, Z, 9, 0.34, 0.18, 0.07, true); }
+  for (const [x, z, a] of lamps) { for (const s of [-1, 1]) glow.add1(x + Math.cos(a) * 0.55 * s, 4.2, z - Math.sin(a) * 0.55 * s, 0.8, 1, 0.74, 0.42); glow.add1(x, 0.06, z, 8, 0.32, 0.18, 0.07, true); }
+  for (const [x, y, z] of market.bulbs) { glow.add1(x, y, z, 0.55, 0.42, 0.29, 0.15); glow.add1(x, 0.06, z, 3.4, 0.1, 0.058, 0.023, true); }
+  scene.add(market.always, market.evening, lanterns(world, along, market.details, glow), glow);
   scene.add(copies(lampArm, armSpots), copies(streetLamp(), lamps), copies(rodShape(0.12, 7.2), poles), copies(rodShape(0.035, 3.25), posts, false));
 
   const shapes = {
@@ -603,7 +603,7 @@ export function buildCity(world, sun, sky, rich, lush) { // rich: everything tha
   return {
     scene, folk, parked, pots,
     evening(on) { night.value = on ? 1 : 0; market.evening.visible = on; glow.visible = on; world.hours.night = on; },
-    simplify() { for (const d of details) if (!d.tree) d.mesh.castShadow = false; }, // for slow graphics chips
+    simplify() { for (const d of details) if (!d.tree) d.mesh.castShadow = false; glow.material.uniforms.reach.value = 90; }, // for slow graphics chips
     update(x, z, time, scale, eyes) {
       water.material.uniforms.time.value = leafy().wind.value = time;
       for (const d of details) { const far = Math.hypot(d.x - x, d.z - z); d.mesh.visible = far < d.reach * scale && far >= d.from * scale;

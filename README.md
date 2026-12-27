@@ -48,7 +48,7 @@ There are eighteen places to find, among them the Turtle Tower, the red Thê Hú
 9. **Speed.** The city is cut into 150 m blocks, and blocks behind you are skipped. People, traffic, parked bikes and market stalls are also skipped when houses hide them. Repeated things such as trees and motorbikes are stored once and drawn many times, which is called *instancing*. If the frame rate drops, the page removes the soft shade in corners, simplifies the shadows, softens the picture, then draws small parts only close by. Phones and built-in graphics chips start with a lighter version.
 10. **Not riding through walls.** The bicycle is a circle seen from above. When it overlaps a wall it is pushed back out, so you slide along. This is called *collision detection*. A grid of 8 m squares means only nearby walls are checked.
 11. **Traffic.** Motorbikes, cars and cyclos follow the real street lines, pick a random way at each junction, keep right, and swerve when you are in front of them. Streets near you are always kept busy.
-12. **Night.** Every material reads the same number, 0 by day and 1 at night. Windows, signs, stalls and landmarks then glow, and lamps get a soft pool of light painted on the ground, which costs far less than hundreds of real lights.
+12. **Night.** Every material reads the same number, 0 by day and 1 at night. Windows, signs, stalls and landmarks then glow, and lamps get a soft pool of light painted on the ground, which costs far less than hundreds of real lights. On faster computers bright things also glow softly.
 
 | File | What is in it |
 |---|---|
@@ -87,8 +87,8 @@ On a laptop at 1280 × 720, standing in three busy places, by day and at night:
 
 | Graphics chip | Average |
 |---|---|
-| NVIDIA RTX 3060 Laptop | 128 to 144 frames per second (the screen shows at most 144) |
-| Intel UHD (built in) | 30 to 40 frames per second, with the lighter settings on |
+| NVIDIA RTX 3060 Laptop | 100 to 140 frames per second |
+| Intel UHD (built in) | about 30 to 38 frames per second, with the lighter settings on |
 
 The first visit downloads about 15 MB, and the city takes about 8 seconds to build.
 

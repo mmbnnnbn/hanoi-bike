@@ -130,17 +130,60 @@ export function markets(world, along, carts) {
   return { always, evening, folk, bulbs, details };
 }
 
+// Strings of silk lanterns from house to house across the narrow streets of the Old Quarter.
+const silk = new THREE.MeshLambertMaterial({ vertexColors: true });
+silk.onBeforeCompile = (s) => {
+  s.uniforms.night = night;
+  s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float night;').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * (.12 + night * vec3(1.7, 1.25, .9));');
+};
+export function lanterns(world, along, details, glow) {
+  const group = new THREE.Group(), lines = [], colours = [['#e0301e', [0.5, 0.12, 0.05]], ['#f2a51f', [0.5, 0.27, 0.07]], ['#f4cf62', [0.48, 0.34, 0.13]], ['#e8622a', [0.5, 0.18, 0.05]]], spots = colours.map(() => []);
+  let n = 0;
+  for (const road of world.roads) {
+    if (road.kind !== 1 || road.width > 8.5 || !road.name) continue;
+    for (const [x, z, dx, dz] of along(road.line, 19)) {
+      if (x < -430 || x > 330 || z < -880 || z > -70) continue;
+      const half = road.width / 2 + 3.2, i = n++, end = (s) => [x - dz * half * s, z + dx * half * s];
+      if (![-1, 1].every((s) => { const [X, Z] = end(s * 2.2); return world.blocked(x, z, X, Z); })) continue; // only where houses stand on both sides
+      for (let k = 0, last; k <= 8; k++) {
+        const t = k / 4 - 1, y = 6.1 - 0.75 * (1 - t * t), q = [x - dz * half * t, y, z + dx * half * t];
+        if (last) lines.push(...last, ...q);
+        last = q;
+        if (k === 0 || k === 8) continue;
+        const c = (i + k) % 4;
+        spots[c].push([q[0], q[2], i + k, y - 0.32]);
+        glow.add1(q[0], y - 0.32, q[2], 0.85, ...colours[c][1]);
+      }
+      glow.add1(x, 0.06, z, 5.5, 0.09, 0.042, 0.014, true);
+    }
+  }
+  colours.forEach(([colour], c) => {
+    const shape = join([[new THREE.SphereGeometry(0.21, 9, 7).scale(1, 0.92, 1), colour, [0, 0, 0]], [tube(0.09, 0.09, 0.05, 7), '#c9952e', [0, 0.2, 0]], [tube(0.09, 0.09, 0.05, 7), '#c9952e', [0, -0.2, 0]], [tube(0.012, 0.045, 0.24, 5), '#d8a33a', [0, -0.34, 0]]]);
+    for (const some of byBlock(spots[c])) {
+      const m = new THREE.InstancedMesh(shape, silk, some.length), o = new THREE.Object3D();
+      some.forEach(([x, z, turn, y], i) => { o.position.set(x, y, z); o.rotation.y = turn; o.updateMatrix(); m.setMatrixAt(i, o.matrix); });
+      m.computeBoundingSphere();
+      details.push({ mesh: m, reach: 170, from: -1, x: some[0][0], z: some[0][1] });
+      group.add(m);
+    }
+  });
+  group.add(new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(lines, 3)), new THREE.LineBasicMaterial({ color: '#3a2a20' })));
+  return group;
+}
+
 // Light you can see but that lights nothing: a soft pool on the ground and a halo round every lamp. One draw call for all of them.
 export function makeGlow(count) {
   const g = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(2, 2)), at = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4), tint = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4);
   g.setAttribute('at', at); g.setAttribute('tint', tint); g.instanceCount = 0;
   const m = new THREE.Mesh(g, new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { night },
-    vertexShader: `attribute vec4 at, tint; uniform float night; varying vec2 v; varying vec3 c;
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { night, reach: { value: 230 } },
+    vertexShader: `attribute vec4 at, tint; uniform float night, reach; varying vec2 v; varying vec3 c;
       void main() { v = position.xy; vec4 e; if (tint.w > .5) e = viewMatrix * vec4(at.xyz + vec3(position.x, 0., -position.y) * at.w, 1.); else { e = viewMatrix * vec4(at.xyz, 1.); e.xy += position.xy * at.w; e.xyz *= .985; }
-        c = tint.rgb * night * (1. - smoothstep(110., 230., -e.z)); gl_Position = night < .01 || -e.z > 230. ? vec4(2., 2., 2., 1.) : projectionMatrix * e; }`,
+        c = tint.rgb * night * (1. - smoothstep(reach * .5, reach, -e.z)); gl_Position = night < .01 || e.z > 12. || -e.z > reach ? vec4(2., 2., 2., 1.) : projectionMatrix * e; }`,
     fragmentShader: `varying vec2 v; varying vec3 c; void main() { float d = 1. - length(v); if (d <= 0.) discard; gl_FragColor = vec4(c * d * d, 1.);
-      #include <tonemapping_fragment>
+      #ifdef TONE_MAPPING // drawn straight to the screen, where faint light looks brighter: fade it out sooner so no edge shows
+        gl_FragColor.rgb = c * .85 * pow(d, 3.4);
+      #endif
       #include <colorspace_fragment>
     }`,
   }));

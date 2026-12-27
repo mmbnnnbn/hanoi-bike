@@ -206,10 +206,10 @@ export function cityMaterial(sun) {
         if (tile > ${TILE.shop0}. - .5 && tile < ${TILE.shop0 + SHOPS.length}. - .5 && vAt.y < 2.4) totalEmissiveRadiance += diffuseColor.rgb * vec3(.34, .27, .17) * (1. + 2.6 * night); // lamps inside the shops
         if (night > 0.) { // lit windows, bright shop signs, and lamplight that fades towards the roofs
           float who = fract(sin(dot(floor(vBay) + vec2(tile, vColor.r * 40.), vec2(12.99, 78.23)) + floor(dot(vOut.xz, vec2(9., 5.)))) * 43758.5);
-          if (hole.z > 0. && abs(vOut.y) < .5) totalEmissiveRadiance += night * step(.52, who) * (glass * mix(vec3(1., .66, .3), vec3(.8, .9, 1.), step(.86, who)) * .95 + (1. - t.a) * t.rgb * vec3(.5, .3, .12));
+          if (hole.z > 0. && abs(vOut.y) < .5) totalEmissiveRadiance += night * step(.36, who) * (glass * mix(vec3(1., .6, .24), vec3(1., .8, .55), step(.8, who)) * 1.1 + (1. - t.a) * t.rgb * vec3(.5, .3, .12));
           else if (tile > ${TILE.office}. - .5 && tile < ${TILE.office}. + .5) totalEmissiveRadiance += night * step(.7, who) * glass * vec3(.75, .8, .7);
           if (tile > ${TILE.shop0}. - .5 && tile < ${TILE.blade0 + BLADES.length}. - .5 && vAt.y > 2.4) totalEmissiveRadiance += night * (1. - t.a) * t.rgb * 1.1;
-          totalEmissiveRadiance += night * diffuseColor.rgb * vec3(1., .6, .28) * .42 * exp(-max(vAt.y - 1., 0.) * .2);
+          totalEmissiveRadiance += night * diffuseColor.rgb * vec3(1., .57, .25) * .5 * exp(-max(vAt.y - 1., 0.) * .17);
         }`);
   };
   return material;

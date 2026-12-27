@@ -5,10 +5,10 @@ import * as THREE from 'three';
 const FLAT = 'varying vec2 at; void main() { at = uv; gl_Position = vec4(position.xy, 0., 1.); }';
 // The ground is painted without depth, so its place is worked out: it is the flat plane y = 0.
 const PLACE = `uniform sampler2D depth; uniform mat4 back; uniform vec3 eye;
-  vec3 place(vec2 q) { vec4 w = back * vec4(vec3(q, textureLod(depth, q, 0.).r) * 2. - 1., 1.); vec3 p = w.xyz / w.w; return p.y < 0. ? eye + (p - eye) * eye.y / (eye.y - p.y) : p; }`;
+  vec3 place(vec2 q) { vec2 s = vec2(textureSize(depth, 0)); q = (floor(q * s) + .5) / s; /* the middle of a pixel, or flat walls get stripes */ vec4 w = back * vec4(vec3(q, textureLod(depth, q, 0.).r) * 2. - 1., 1.); vec3 p = w.xyz / w.w; return p.y < 0. ? eye + (p - eye) * eye.y / (eye.y - p.y) : p; }`;
 
 export function makeShade(renderer, scene, camera) {
-  const full = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) });
+  const full = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, depthTexture: new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) });
   const half = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, format: THREE.RGFormat, depthBuffer: false });
   const back = new THREE.Matrix4(), size = new THREE.Vector2(), shared = { depth: { value: full.depthTexture }, back: { value: back }, eye: { value: camera.position } };
   const look = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { ...shared, grow: { value: new THREE.Vector2() } }, vertexShader: FLAT, fragmentShader: `varying vec2 at; uniform vec2 grow; ${PLACE}
@@ -29,6 +29,10 @@ export function makeShade(renderer, scene, camera) {
       float mine = texture2D(shade, at).g, sum = 0., all = 0.;
       for (int i = -2; i < 2; i++) for (int j = -2; j < 2; j++) { vec2 s = texture2D(shade, at + (vec2(i, j) + .5) * step1).rg; float w = 1e-4 + max(0., 1. - abs(s.g - mine) / (.15 + mine * .03)); sum += s.r * w; all += w; }
       gl_FragColor = vec4(texture2D(picture, at).rgb * mix(vec3(.16, .13, .12), vec3(1.), sum / all), 1.);
+      // Bright things glow softly. The graphics card already keeps smaller, blurrier copies of the picture; add what is bright in those.
+      vec3 glow = vec3(0.);
+      for (int l = 3; l < 7; l++) { vec2 t = 1.3 * exp2(float(l)) / vec2(textureSize(picture, 0)); for (int k = 0; k < 8; k++) { float a = float(k) * .785 + float(l); glow += max(textureLod(picture, at + vec2(cos(a), sin(a)) * t, float(l)).rgb - .55, 0.); } }
+      gl_FragColor.rgb += min(glow / 32., 1.5) * vec3(1., .82, .58) * .55;
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }` });
