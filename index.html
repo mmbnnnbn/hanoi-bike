@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-version="637ba3ae">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -67,7 +67,8 @@
   @media (max-width: 640px) { #night { position: absolute; top: calc(100% + 8px); right: 0; } #atlas[open] { grid-template: auto auto minmax(0, 1.4fr) minmax(0, 1fr) / minmax(0, 1fr) auto; } #atlas canvas, #atlas ul { grid-column: 1 / -1; } }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
-<script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+<script>addEventListener('error', () => { const e = document.getElementById('loading'); if (e) e.textContent = 'The game could not start. Please reload the page.'; }, true);</script>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js","./js/city.js":"./js/city.js?v=637ba3ae","./js/files.js":"./js/files.js?v=637ba3ae","./js/landmarks.js":"./js/landmarks.js?v=637ba3ae","./js/life.js":"./js/life.js?v=637ba3ae","./js/main.js":"./js/main.js?v=637ba3ae","./js/map.js":"./js/map.js?v=637ba3ae","./js/market.js":"./js/market.js?v=637ba3ae","./js/models.js":"./js/models.js?v=637ba3ae","./js/people.js":"./js/people.js?v=637ba3ae","./js/shade.js":"./js/shade.js?v=637ba3ae","./js/sound.js":"./js/sound.js?v=637ba3ae","./js/textures.js":"./js/textures.js?v=637ba3ae","./js/traffic.js":"./js/traffic.js?v=637ba3ae","./js/world.js":"./js/world.js?v=637ba3ae"}}</script>
 <link rel="modulepreload" href="vendor/three.core.js">
 </head>
 <body>
@@ -99,6 +100,6 @@
 <div class="hud pad" id="extras"><button class="round" id="reset" aria-label="Back to the road">↺</button><button class="round" id="bell" aria-label="Ring the bell">🔔</button></div>
 
 <div id="credit">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></div>
-<script type="module" src="js/main.js" onerror="document.getElementById('loading').textContent = 'Part of the page did not load. Please reload it.'"></script>
+<script type="module" src="js/main.js?v=637ba3ae" onerror="document.getElementById('loading').textContent = 'Part of the page did not load. Please reload it.'"></script>
 </body>
 </html>

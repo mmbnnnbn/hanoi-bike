@@ -1,6 +1,7 @@
 // Can you ride from the start to every place, without passing through a wall?   node tests/check.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { stamped } from '../tools/stamp.mjs';
 import { makeWorld, PLACES, START } from '../js/world.js';
 
 const world = makeWorld(JSON.parse(readFileSync(new URL('../data/hanoi.json', import.meta.url), 'utf8')));
@@ -45,4 +46,5 @@ assert.equal(through, 0, `${through} walls let the bike through`);
 assert.equal(world.hidden(36, -138, 30, -153, 5), false);
 assert.equal(world.hidden(291, -190, 290, -130, 5), false);
 assert.equal(world.hidden(291, -160, 95, -160, 5), true);
+assert.equal(stamped(), readFileSync(new URL('../index.html', import.meta.url), 'utf8').replaceAll('\r', ''), 'files changed: run node tools/stamp.mjs before publishing');
 console.log(`ok: all ${PLACES.length} places reachable, none of ${tried} walls leak (${queue.length} spots explored)`);

@@ -79,6 +79,8 @@ node tests/check.mjs
 
 This needs Node 22 or newer. It explores the city from the start point and confirms that all eighteen places can be reached, then rides into about 8,000 walls and confirms that none lets the bicycle through.
 
+After changing anything in `js/`, `assets/` or `data/`, run `node tools/stamp.mjs` before publishing. It gives the new files new addresses, so nobody gets old and new files mixed. The check above reminds you.
+
 To rebuild the map: `python tools/build_map.py` (needs numpy). Add `--download` to fetch fresh data first.
 
 ## Speed, as measured
