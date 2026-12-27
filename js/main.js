@@ -1,13 +1,19 @@
 // The ride: keys and touch in, bicycle and camera out, sixty times a second.
 import * as THREE from 'three';
 import { buildCity } from './city.js';
+import { file } from './files.js';
+import { makeMap } from './map.js';
 import { bicycle } from './models.js';
-import { makeTraffic } from './traffic.js';
+import { loadPeople, makeCast, makeRider } from './people.js';
+import { makeShade } from './shade.js';
+import { makeSound } from './sound.js';
+import { loadPictures, skyPicture } from './textures.js';
+import { makeTraffic, makeWalkers } from './traffic.js';
 import { PLACES, START, makeWorld } from './world.js';
 
 const $ = (id) => document.getElementById(id);
 const touch = matchMedia('(pointer: coarse)').matches;
-const SUN = new THREE.Vector3(-0.5, 0.8, 0.42).normalize(), HAZE = new THREE.Color('#dfe0d6');
+const SUN = new THREE.Vector3(-0.5, 0.72, 0.42).normalize(), HAZE = new THREE.Color('#dfe0d6'); // the sun stands where it does in the sky photo
 
 let renderer;
 try {
@@ -16,6 +22,9 @@ try {
   $('loading').textContent = 'This browser cannot show 3D graphics (WebGL 2 is off or missing).';
   throw error;
 }
+// Phones and graphics chips built into the processor get smaller pictures and no soft shade from the start.
+const gl = renderer.getContext(), chip = gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
+const modest = touch || (/Intel|SwiftShader|Basic Render|llvmpipe/i.test(chip) && !/Arc/.test(chip));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
 renderer.shadowMap.enabled = true;
@@ -33,20 +42,22 @@ const skylight = new THREE.DirectionalLight('#bcd6f2', 0.95);
 skylight.position.set(0.8, 0.35, -0.5);
 scene.add(sunlight, sunlight.target, skylight, new THREE.HemisphereLight('#cfe2f2', '#a08a6c', 1.3));
 
+const oops = (text) => (error) => { $('loading').textContent = text; throw error; };
+const [map, parts] = await Promise.all([
+  file('hanoi.json', 'data').then((r) => r.json()),
+  loadPeople(), loadPictures(modest),
+]).catch(oops('Part of the city could not be loaded. Please reload the page. (Running your own copy? It needs a web server, see the README.)'));
+const sky = { haze: HAZE, turn: 0.595 - Math.atan2(SUN.z, SUN.x) / (Math.PI * 2) };
+
 const dome = new THREE.Mesh(new THREE.SphereGeometry(1400, 24, 12), new THREE.ShaderMaterial({
-  side: THREE.BackSide, depthWrite: false, depthTest: false, uniforms: { sun: { value: SUN }, haze: { value: HAZE } },
+  side: THREE.BackSide, depthWrite: false, depthTest: false, uniforms: { photo: { value: skyPicture() }, turn: { value: sky.turn }, haze: { value: HAZE } },
   vertexShader: 'varying vec3 d; void main() { d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
-  fragmentShader: `varying vec3 d; uniform vec3 sun, haze;
-    float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5); }
-    float n(vec2 p) { vec2 i = floor(p), f = fract(p); f *= f * (3. - 2. * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + 1.), f.x), f.y); }
+  fragmentShader: `varying vec3 d; uniform sampler2D photo; uniform float turn; uniform vec3 haze;
     void main() {
       vec3 v = normalize(d); float up = max(v.y, 0.);
-      vec3 c = mix(haze, vec3(.13, .36, .72), smoothstep(0., .42, up));
-      vec2 q = v.xz / (up + .12) * 1.5;
-      float cloud = n(q) * .5 + n(q * 2.1) * .28 + n(q * 4.3) * .15 + n(q * 8.7) * .07;
-      c = mix(c, vec3(1., .97, .92), smoothstep(.52, .82, cloud) * smoothstep(.02, .25, up) * .8);
-      float s = max(dot(v, sun), 0.);
-      gl_FragColor = vec4(c + vec3(1., .75, .4) * (pow(s, 9.) * .22 + pow(s, 700.) * 3.), 1.);
+      vec3 c = texture2D(photo, vec2(atan(v.z, v.x) / 6.28319 + turn, asin(up) / 1.5708)).rgb;
+      c = mix(haze, c * (1.25 + 1.6 * c), smoothstep(-.02, .3, up) * .92);
+      gl_FragColor = vec4(c, 1.);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }`,
@@ -54,13 +65,11 @@ const dome = new THREE.Mesh(new THREE.SphereGeometry(1400, 24, 12), new THREE.Sh
 dome.renderOrder = -20;
 scene.add(dome);
 
-const map = await fetch('data/hanoi.json').then((r) => { if (!r.ok) throw new Error(`map file: ${r.status}`); return r.json(); })
-  .catch((error) => { $('loading').textContent = 'The map could not be loaded. Is the page running from a web server? See the README.'; throw error; });
-const world = makeWorld(map), city = buildCity(world, SUN, HAZE, !touch);
+const world = makeWorld(map), city = buildCity(world, SUN, sky, !touch, !modest);
 scene.add(city.scene);
-const moveTraffic = makeTraffic(world, scene, touch ? 28 : 48);
+const traffic = makeTraffic(world, touch ? 26 : 48), walkers = makeWalkers(world, touch ? 18 : 44), cast = makeCast(parts, scene), rider = makeRider(parts), sound = makeSound();
 const bike = bicycle(), lean = new THREE.Group();
-lean.add(bike);
+lean.add(bike, rider);
 scene.add(lean);
 lean.rotation.order = 'YXZ';
 
@@ -76,6 +85,8 @@ addEventListener('keydown', (e) => {
   if (e.repeat) return;
   if (e.code === 'KeyB') bell();
   if (e.code === 'KeyR') toRoad();
+  if (e.code === 'KeyM') openMap();
+  if (e.code === 'KeyN') mute();
 });
 addEventListener('keyup', (e) => held.delete(`key-${e.code}:${KEYS[e.code]}`));
 addEventListener('blur', () => held.clear());
@@ -88,23 +99,42 @@ for (const button of document.querySelectorAll('[data-hold]')) {
 $('bell').addEventListener('click', bell);
 $('reset').addEventListener('click', toRoad);
 
-// ---- Sound, made from plain tones ----
-let audio;
-function tone(type, freqs, volume, length, delay = 0) {
-  if (!audio) return;
-  const t = audio.currentTime + delay, gain = audio.createGain();
-  gain.gain.setValueAtTime(0.0001, t);
-  gain.gain.exponentialRampToValueAtTime(volume, t + 0.008);
-  gain.gain.exponentialRampToValueAtTime(0.0001, t + length);
-  gain.connect(audio.destination);
-  for (const f of freqs) { const o = audio.createOscillator(); o.type = type; o.frequency.value = f; o.connect(gain); o.start(t); o.stop(t + length); }
+// ---- Sound ----
+const near = { folk: [], parked: [] }; // people and parked bikes close enough to draw
+let clockNow = 0;
+function bell() {
+  for (const d of [0, 0.13]) sound.tone('sine', [2093, 3520, 5240], 0.09, 0.7, d);
+  speak(['hello']); // somebody may greet you back
 }
-function bell() { for (const d of [0, 0.13]) tone('sine', [2093, 3520, 5240], 0.09, 0.7, d); }
-const horn = () => { for (const d of [0, 0.2]) tone('square', [415, 523], 0.025, 0.14, d); };
+const horn = () => { for (const d of [0, 0.2]) sound.tone('square', [415, 523], 0.025, 0.14, d); };
+function mute() {
+  const off = !sound.muted;
+  sound.mute(off);
+  $('mute').textContent = off ? '🔇' : '🔊';
+  $('mute').setAttribute('aria-pressed', off);
+}
+$('mute').addEventListener('click', mute);
+let speaker = null, speechEnds = 0;
+const above = new THREE.Vector3();
+function speak(kinds, folk = [...near.folk, ...walkers.all]) {
+  const said = sound.talk(p, folk, clockNow, kinds);
+  if (!said) return;
+  speaker = said[0];
+  speechEnds = clockNow + Math.max(2.6, said[2] + 0.8);
+  $('speech').replaceChildren(Object.assign(document.createElement('b'), { textContent: said[1].vi, lang: 'vi' }), Object.assign(document.createElement('span'), { textContent: said[1].en }));
+}
+function placeSpeech() { // keeps the words above the head of whoever is talking
+  if (speaker && clockNow > speechEnds) speaker = null;
+  const seen = speaker && above.set(speaker.x, speaker.clip === 'sit' ? 1.35 : 1.95, speaker.z).project(camera).z < 1;
+  $('speech').classList.toggle('show', Boolean(seen));
+  if (!seen) return;
+  const w = $('speech').offsetWidth / 2 + 8;
+  $('speech').style.transform = `translate(-50%, -100%) translate(${Math.max(w, Math.min(innerWidth - w, (above.x + 1) * innerWidth / 2))}px, ${Math.max(150, Math.min(innerHeight * 0.42, (1 - above.y) * innerHeight / 2))}px)`;
+}
 
 // ---- The bicycle ----
 const p = { x: 0, z: 0, angle: 0, v: 0, steer: 0, lean: 0, rolled: 0, pedal: 0, y: 0 };
-let slow = false, skip = false;
+let slow = false, skip = false, shade = modest ? null : makeShade(renderer, scene, camera);
 const eye = new THREE.Vector3(), look = new THREE.Vector3();
 function placeOn(road, flip = false) {
   Object.assign(p, { x: road.x, z: road.z, angle: Math.atan2(road.dx, road.dz) + (flip ? Math.PI : 0), v: 0, steer: 0 });
@@ -145,10 +175,33 @@ function ride(dt) {
   if (go && p.v > 0) p.pedal += (p.v / 0.35) * 0.42 * dt;
 }
 
+let parkedAt = null;
+const facing = new THREE.Vector3();
+function drawPeople() {
+  const eyes = camera.position, focus = riding ? p : eyes;
+  camera.getWorldDirection(facing);
+  const flat = Math.hypot(facing.x, facing.z), dx = facing.x / flat, dz = facing.z / flat;
+  const wide = Math.tan((camera.fov * Math.PI) / 360) * camera.aspect * 1.25;
+  const ahead = (q, room) => { const x = q.x - eyes.x, z = q.z - eyes.z, on = x * dx + z * dz; return on > -room && Math.abs(x * dz - z * dx) < room + Math.max(0, on) * wide; }; // could it be on screen?
+  if (!parkedAt || Math.hypot(parkedAt.x - focus.x, parkedAt.z - focus.z) > 4 || parkedAt.dx * dx + parkedAt.dz * dz < 0.97) {
+    parkedAt = { x: focus.x, z: focus.z, dx, dz };
+    const within = (list, reach) => list.filter((q) => Math.abs(q.x - focus.x) < reach && Math.abs(q.z - focus.z) < reach);
+    near.folk = within(folk, 75 * detail);
+    cast.park(within(parked, slow ? 65 : 150 * detail).filter((q) => ahead(q, 14)).map((q) => q.is), focus, slow ? 0.45 : 1);
+  }
+  for (const f of near.folk) f.phase = clockNow * f.pace + f.start;
+  cast.draw([...near.folk, ...walkers.all].filter((q) => ahead(q, 5)), traffic.all.filter((q) => ahead(q, 6)), eyes, slow ? 0.4 : 1);
+}
+const folk = city.folk.map(([x, z, angle, clip, who, beer], i) => ({ x, z, angle, clip, who, beer, sells: who === 2 && clip === 'talk', shade: i % 8, start: (i * 0.37) % 1, pace: clip === 'sit' ? 0.13 : 0.3 }));
+const parked = city.parked.map((is) => ({ x: is[0], z: is[1], is }));
+
+const quiet = () => { const d = Math.hypot((p.x - 134) / 0.45, p.z - 270); return Math.max(0, Math.min(1, (430 - d) / 90)); }; // 1 beside the lake
+
 function draw(dt, time) {
   lean.position.set(p.x, p.y, p.z);
   lean.rotation.set(0, p.angle, p.lean);
   bike.pose(p.rolled, p.pedal, -p.steer);
+  rider.pose(p.pedal, -p.steer);
 
   if (riding) {
     const back = 4.1 + Math.max(0, p.v) * 0.13, up = 2.05, s = Math.sin(p.angle), c = Math.cos(p.angle);
@@ -172,23 +225,15 @@ function draw(dt, time) {
   const at = riding ? p : { x: 134, z: 270 };
   sunlight.target.position.set(Math.round((at.x + Math.sin(p.angle) * 25 * riding) / 4) * 4, 0, Math.round((at.z + Math.cos(p.angle) * 25 * riding) / 4) * 4);
   sunlight.position.copy(sunlight.target.position).addScaledVector(SUN, 120);
+  drawPeople();
   city.update(riding ? p.x : camera.position.x, riding ? p.z : camera.position.z, time, riding ? detail : 2);
-  renderer.render(scene, camera);
+  if (shade) shade.render(); else renderer.render(scene, camera);
 }
 
 // ---- The screen on top: street name, speed, small map, places found ----
 const found = new Set();
 try { for (const n of JSON.parse(localStorage.getItem('hanoi-bike-found') ?? '[]')) if (PLACES.some((q) => q.name === n)) found.add(n); } catch { /* private browsing: start fresh */ }
-function listPlaces() {
-  $('count').textContent = `${found.size} / ${PLACES.length}`;
-  $('list').replaceChildren(...PLACES.map((q) => {
-    const li = document.createElement('li'), b = document.createElement('b');
-    b.textContent = q.name;
-    li.className = found.has(q.name) ? 'done' : '';
-    li.append(b, ` ${q.note}`);
-    return li;
-  }));
-}
+const count = () => { $('count').textContent = `${found.size} / ${PLACES.length}`; };
 let hideToast;
 function toast(title, text) {
   $('toast').replaceChildren(Object.assign(document.createElement('b'), { textContent: title }), Object.assign(document.createElement('span'), { textContent: text }));
@@ -205,49 +250,22 @@ function lookAround() {
     if (found.has(q.name) || Math.hypot(q.x - p.x, q.z - p.z) > q.r) continue;
     found.add(q.name);
     try { localStorage.setItem('hanoi-bike-found', JSON.stringify([...found])); } catch { /* not saved, still counts today */ }
-    listPlaces();
+    count();
+    atlas.reached(q);
     toast(q.name, found.size === PLACES.length ? `${q.note}. That was the last one: you have seen them all!` : q.note);
-    for (const [i, f] of [659, 784, 988].entries()) tone('triangle', [f], 0.08, 0.5, i * 0.12);
+    for (const [i, f] of [659, 784, 988].entries()) sound.tone('triangle', [f], 0.08, 0.5, i * 0.12);
   }
 }
 
-const mapSize = 150, [x0, z0, x1, z1] = world.bounds;
-const sheet = Object.assign(document.createElement('canvas'), { width: Math.ceil(x1 - x0), height: Math.ceil(z1 - z0) }); // one pixel per metre
-{
-  const g = sheet.getContext('2d');
-  const shape = (ring) => { g.beginPath(); for (const [x, z] of ring) g.lineTo(x - x0, z - z0); };
-  g.fillStyle = '#3b4148'; g.fillRect(0, 0, sheet.width, sheet.height);
-  g.fillStyle = '#4f6b46'; for (const r of world.grass) { shape(r); g.fill(); }
-  g.fillStyle = '#4b9aa8'; for (const r of world.water) { shape(r); g.fill(); }
-  g.fillStyle = '#4f6b46'; for (const r of world.islands) { shape(r); g.fill(); }
-  g.lineCap = g.lineJoin = 'round';
-  for (const kind of [2, 1, 0]) for (const r of world.roads) if (r.kind === kind) { shape(r.line); g.strokeStyle = ['#ffe9b8', '#e6e3da', '#8b9096'][kind]; g.lineWidth = Math.max(3, r.width); g.stroke(); }
-  $('map').width = $('map').height = mapSize * 2;
+const atlas = makeMap(world, p, found, $('map'), $('atlas'));
+function openMap() {
+  held.clear();
+  sound.pause(true);
+  atlas.open();
 }
-function drawMap() {
-  const g = $('map').getContext('2d'), R = mapSize, zoom = 1.15;
-  g.setTransform(1, 0, 0, 1, 0, 0);
-  g.fillStyle = '#23282d';
-  g.fillRect(0, 0, R * 2, R * 2);
-  g.translate(R, R * 1.25);
-  g.rotate(p.angle + Math.PI); // the way you face is up
-  g.scale(zoom, zoom);
-  g.drawImage(sheet, x0 - p.x, z0 - p.z);
-  g.setTransform(1, 0, 0, 1, R, R * 1.25);
-  const s = Math.sin(p.angle), c = Math.cos(p.angle);
-  for (const q of PLACES) { // gold dots; ones off the map sit at the edge to show the way
-    if (found.has(q.name)) continue;
-    const dx = q.x - p.x, dz = q.z - p.z;
-    let mx = (-dx * c + dz * s) * zoom, my = -(dx * s + dz * c) * zoom + R * 0.25;
-    const d = Math.hypot(mx, my), most = R - 14;
-    if (d > most) { mx *= most / d; my *= most / d; }
-    g.beginPath(); g.arc(mx, my - R * 0.25, d > most ? 7 : 11, 0, 7);
-    g.fillStyle = '#ffcf33'; g.fill();
-    g.lineWidth = 3; g.strokeStyle = '#7a1b14'; g.stroke();
-  }
-  g.beginPath(); g.moveTo(0, -15); g.lineTo(11, 13); g.lineTo(0, 7); g.lineTo(-11, 13); g.closePath();
-  g.fillStyle = '#e02b20'; g.fill(); g.lineWidth = 3; g.strokeStyle = '#fff'; g.stroke();
-}
+for (const id of ['map', 'places']) $(id).addEventListener('click', openMap);
+$('atlas').addEventListener('close', () => { sound.pause(false); $('view').focus(); atlas.drawSmall(); });
+$('atlas').addEventListener('keydown', (e) => { if (e.code === 'KeyM') $('atlas').close(); e.stopPropagation(); });
 
 // ---- Size, sharpness and the main loop ----
 let sharpness = Math.min(devicePixelRatio, 1.5), detail = touch ? 0.75 : 1;
@@ -267,7 +285,7 @@ $('start').addEventListener('click', () => {
   Object.assign(scene.fog, { near: 70, far: touch ? 480 : 640 });
   held.clear();
   $('start').blur();
-  try { audio ??= new AudioContext(); } catch { /* no sound on this device */ }
+  sound.start().catch((error) => console.warn('No sound:', error)); // the ride works without it
 });
 $('share').addEventListener('click', async () => { // phones open their own share menu; computers copy the link
   const url = location.origin + location.pathname;
@@ -278,30 +296,41 @@ $('share').addEventListener('click', async () => { // phones open their own shar
     if (error.name !== 'AbortError') prompt('Copy this link:', url); // closing the share menu is not a problem
   }
 });
-listPlaces();
+count();
 
 const timer = new THREE.Timer();
 timer.connect(document);
-let strikes = 0, frames = 0, clock = 0, slowest = 0, sinceLook = 0, lastHorn = -9;
-const game = (window.game = { p, found, world, renderer, fps: 0, slowest: 0, get level() { return { slow, sharpness, detail }; } }); // for tests and curious people
+let strikes = 0, ticked = 0, frames = 0, clock = 0, slowest = 0, sinceLook = 0, lastHorn = -9;
+const game = (window.game = { p, found, world, renderer, sound, atlas, traffic, walkers, near, camera, scene, fps: 0, slowest: 0, get level() { return { shade: Boolean(shade), slow, sharpness, detail }; } }); // for tests and curious people
 renderer.setAnimationLoop(() => {
   timer.update();
   const raw = Math.max(0, timer.getDelta()), dt = Math.min(raw, 0.05), time = timer.getElapsed();
-  if (riding) {
+  clockNow = time;
+  if (riding && !$('atlas').open) {
     ride(dt);
-    const bump = moveTraffic(dt, p);
+    const bump = traffic.update(dt, p), step = walkers.update(dt, p);
     if (bump && time - lastHorn > 1.2) { lastHorn = time; p.v *= 0.4; horn(); }
-    if ((sinceLook += dt) > 0.1) { sinceLook = 0; lookAround(); drawMap(); }
-  }
+    if (step && p.v > 1 && time - lastHorn > 1.2) { lastHorn = time; p.v *= 0.4; speak(['bump'], [step]); }
+    if (!on('go') && p.v > 1 && Math.floor(p.rolled / 0.22) !== ticked) { ticked = Math.floor(p.rolled / 0.22); sound.tone('square', [3100], 0.006, 0.012); } // the freewheel ticks when you coast
+    if ((sinceLook += dt) > 0.1) {
+      sinceLook = 0;
+      lookAround();
+      atlas.drawSmall();
+      speak();
+      sound.update(p, quiet(), traffic.all, time);
+    }
+  } else if (!riding) walkers.update(dt, { x: camera.position.x, z: camera.position.z });
   draw(dt, time);
+  placeSpeech();
   frames++;
   clock += raw;
   slowest = Math.max(slowest, raw);
   if (clock >= 1) {
     Object.assign(game, { fps: frames / clock, slowest: slowest * 1000 });
-    // On a slow machine: simpler shadows first, then a softer picture, then small things only close by.
+    // On a slow machine: no soft shade first, then simpler shadows, then a softer picture, then small things only close by.
     if (riding && game.fps < 45 && !document.hidden && ++strikes > 1) { // the first slow second may just be start-up
-      if (!slow) { slow = true; renderer.shadowMap.autoUpdate = false; city.simplify(); }
+      if (shade) { shade.dispose(); shade = null; }
+      else if (!slow) { slow = true; renderer.shadowMap.autoUpdate = false; city.simplify(); cast.shadows(false); parkedAt = null; }
       else if (sharpness > 0.7) { sharpness = Math.max(0.7, sharpness - 0.15); resize(); }
       else detail = Math.max(0.55, detail - 0.15);
     }
@@ -309,11 +338,12 @@ renderer.setAnimationLoop(() => {
   }
 });
 // Draw everything once behind the title, so no block of the city has to be sent to the graphics card mid-ride.
-moveTraffic(0, p);
+traffic.update(0, p);
 const culled = [];
 scene.traverse((o) => { if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; } });
 city.update(0, 0, 0, 1e6);
-renderer.render(scene, camera);
+await (shade ? shade.prepare() : renderer.compileAsync(scene, camera));
+if (shade) shade.render(); else renderer.render(scene, camera);
 for (const o of culled) o.frustumCulled = true;
 $('loading').remove();
 $('start').hidden = $('share').hidden = false;

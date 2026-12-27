@@ -145,6 +145,18 @@ def inside_box(p):
     return X0 <= p[0] <= X1 and Z0 <= p[1] <= Z1
 
 
+# What each real shop on the map sells, as one of the game's shop kinds (see SHOPS in js/textures.js). Business names are not used.
+KINDS = {"pho": 0, "cafe": 1, "restaurant": 2, "beer": 3, "convenience": 4, "silk": 5, "bakery": 6, "lantern": 7, "tea": 8, "repair": 9,
+         "shoes": 10, "dessert": 11, "medicine": 12, "wood": 13, "clothes": 14, "food": 15, "gifts": 16, "jewelry": 17, "beauty": 18, "travel": 19}
+TRADE = {
+    "cafe": "cafe", "coffee": "cafe", "restaurant": "food", "fast_food": "restaurant", "food_court": "food", "bar": "beer", "pub": "beer", "nightclub": "beer", "ice_cream": "dessert", "pharmacy": "medicine",
+    "convenience": "convenience", "supermarket": "convenience", "department_store": "clothes", "variety_store": "convenience", "beverages": "convenience", "alcohol": "convenience", "wine": "convenience", "dairy": "convenience", "grocery": "convenience", "greengrocer": "convenience", "tobacco": "convenience",
+    "clothes": "clothes", "baby_goods": "clothes", "outdoor": "clothes", "bag": "clothes", "fashion_accessories": "clothes", "tailor": "silk", "shoes": "shoes", "bakery": "bakery", "pastry": "bakery", "confectionery": "dessert", "chocolate": "dessert", "tea": "tea",
+    "gift": "gifts", "art": "gifts", "ceramics": "gifts", "books": "gifts", "jewelry": "jewelry", "watches": "jewelry", "massage": "beauty", "beauty": "beauty", "hairdresser": "beauty", "cosmetics": "beauty", "perfumery": "beauty", "tattoo": "beauty",
+    "motorcycle": "repair", "motorcycle_repair": "repair", "bicycle": "repair", "bicycle_rental": "repair", "motorcycle_rental": "repair", "tyres": "repair", "hardware": "repair", "travel_agency": "travel", "ticket": "travel",
+}
+
+
 def main():
     if "--download" in sys.argv:
         body = urllib.parse.urlencode({"data": QUERY}).encode()
@@ -156,13 +168,16 @@ def main():
     elements = source["elements"]
 
     buildings, landmarks, water, islands, grass, trees = [], {}, [], [], [], []
-    roads, rails, names = [], [], []
+    roads, rails, names, shops = [], [], [], []
 
     for e in elements:
         t = e.get("tags", {})
         if e["type"] == "node":
             if t.get("natural") == "tree" and inside_box(xz(e)):
                 trees.append(xz(e))
+            trade = "pho" if t.get("cuisine", "").startswith("pho") else TRADE.get(t.get("shop")) or TRADE.get(t.get("amenity"))
+            if trade and inside_box(xz(e)):
+                shops += [*xz(e), KINDS[trade]]
             continue
         if "building" in t:
             if e["id"] in NOT_HOUSES:
@@ -290,7 +305,7 @@ def main():
         "roads": [[r["kind"], r["width"], r["name"], r["oneway"], flat(r["line"])] for r in roads],
         "water": [flat(r) for r in water], "islands": [flat(r) for r in islands], "grass": [flat(r) for r in grass],
         "rails": [flat(r) for r in rails], "trees": flat(trees),
-        "landmarks": {k: flat(v) for k, v in landmarks.items()},
+        "shops": shops, "landmarks": {k: flat(v) for k, v in landmarks.items()},
     }
     OUT.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf8")
 

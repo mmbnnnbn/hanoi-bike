@@ -5,17 +5,24 @@ export const BRIDGE = { ax: 208.2, az: 50.2, bx: 162.3, bz: 45.7, half: 1.7 }; /
 export const GATE = { x: 124.4, z: -682.5, angle: Math.atan2(-0.977, 0.2) }; // Ô Quan Chưởng; angle is the way through
 export const START = { x: -8, z: -170 }; // on Hàng Đào, a short roll from the lake
 
-// `r` is how close you must ride, in metres, to collect the place.
+// `r` is how close you must ride, in metres, to collect the place. `short` is the name on the small map.
 export const PLACES = [
   { name: 'Tháp Rùa', note: 'Turtle Tower, on its islet in Hoàn Kiếm Lake', x: 134.3, z: 370.3, r: 118 },
-  { name: 'Cầu Thê Húc & Đền Ngọc Sơn', note: 'The red bridge and the island temple', x: 157, z: 52, r: 11 },
+  { name: 'Cầu Thê Húc & Đền Ngọc Sơn', short: 'Cầu Thê Húc', note: 'The red bridge and the island temple', x: 157, z: 52, r: 11 },
   { name: 'Tượng Lý Thái Tổ', note: 'The king who made Hanoi the capital in 1010', x: 363.8, z: 413.2, r: 20 },
   { name: 'Nhà hát Lớn', note: 'Hanoi Opera House, opened in 1911', x: 660, z: 767, r: 28 },
   { name: 'Nhà thờ Lớn', note: "St Joseph's Cathedral, from 1886", x: -182, z: 260, r: 26 },
   { name: 'Phố Tạ Hiện', note: 'Beer street: plastic stools and bia hơi', x: 109, z: -426, r: 16 },
   { name: 'Ô Quan Chưởng', note: 'The last old city gate. Ride through it!', x: 124.4, z: -682.5, r: 9 },
   { name: 'Chợ Đồng Xuân', note: 'The biggest market in the Old Quarter', x: -207, z: -745, r: 18 },
-  { name: 'Vòm cầu Phùng Hưng', note: 'Murals in the arches under the railway', x: -531, z: -475, r: 20 },
+  { name: 'Vòm cầu Phùng Hưng', short: 'Phùng Hưng', note: 'Murals in the arches under the railway', x: -531, z: -475, r: 20 },
+  { name: 'Phố Hàng Mã', note: 'Lanterns, paper toys and festival decorations', x: -290, z: -612, r: 14 },
+  { name: 'Phố Lãn Ông', note: 'Traditional medicine: you smell it before you see it', x: -166, z: -458, r: 14 },
+  { name: 'Phố Hàng Gai', note: 'Silk street', x: -121, z: -63, r: 14 },
+  { name: 'Đền Bạch Mã', note: 'The White Horse temple, guarding the city since the 9th century', x: -0.6, z: -531.9, r: 24 },
+  { name: 'Nhà hát Múa rối nước Thăng Long', short: 'Múa rối nước', note: 'Water puppet theatre by the lake', x: 247.8, z: -55.6, r: 26 },
+  { name: 'Kem Tràng Tiền', note: 'Ice cream people have queued for since 1958', x: 389.5, z: 696.6, r: 22 },
+  { name: 'Phố Sách Hà Nội', short: 'Phố Sách', note: 'A lane with nothing but bookshops', x: -322.4, z: 682.9, r: 14 },
 ];
 
 const CELL = 8;
@@ -198,6 +205,33 @@ export function makeWorld(map) {
     return hit;
   }
 
-  return { buildings, roads, water, islands, grass: map.grass.map(points), rail, trees, landmarks, names: map.names,
+  // Shortest way along streets and lanes to a place. Works outwards from the place once; from() then only follows it back.
+  function wayTo(x, z, close = 0) { // `close`: how near counts as being there
+    const nodes = new Map(), node = (q) => { const k = `${q[0]},${q[1]}`; if (!nodes.has(k)) nodes.set(k, { q, next: null, cost: Infinity, ways: [] }); return nodes.get(k); };
+    for (const { kind, line } of roads) if (kind < 4) for (let i = 1; i < line.length; i++) {
+      const a = node(line[i - 1]), b = node(line[i]), d = Math.hypot(a.q[0] - b.q[0], a.q[1] - b.q[1]);
+      a.ways.push([b, d]); b.ways.push([a, d]);
+    }
+    const all = [...nodes.values()], nearest = (list, X, Z) => list.reduce((m, n) => { const d = (n.q[0] - X) ** 2 + (n.q[1] - Z) ** 2; return d < m[0] ? [d, n] : m; }, [Infinity, null])[1];
+    // Some footpaths are not joined to anything: only use the network the start of the ride belongs to.
+    const joined = new Set([nearest(all.filter((n) => n.ways.length > 2), START.x, START.z)]);
+    for (const n of joined) for (const [m] of n.ways) joined.add(m);
+    let best = [Infinity];
+    for (const n of joined) for (const [m] of n.ways) { const q = nearestOnLine(x, z, ...n.q, ...m.q), d = Math.hypot(q[0] - x, q[1] - z); if (d < best[0]) best = [d, q, n, m]; }
+    const [gap, q, a, b] = best, end = { q, next: null, cost: 0, ways: [a, b].map((n) => [n, Math.hypot(n.q[0] - q[0], n.q[1] - q[1])]) };
+    if (gap > close) end.next = { q: [x, z], next: null };
+    const usable = [...joined, end], queue = [end];
+    for (const n of queue) for (const [m, d] of n.ways) if (n.cost + d < m.cost - 1e-6) { m.cost = n.cost + d; m.next = n; queue.push(m); }
+    return { from(X, Z) {
+      const near = usable.filter((n) => Math.abs(n.q[0] - X) < 90 && Math.abs(n.q[1] - Z) < 90), line = [];
+      let n = (near.length ? near : usable).reduce((m, k) => { const c = k.cost + 1.6 * Math.hypot(k.q[0] - X, k.q[1] - Z); return c < m[0] ? [c, k] : m; }, [Infinity, null])[1];
+      for (; n; n = n.next) line.push(n.q);
+      return line;
+    } };
+  }
+
+  const shops = [];
+  for (let i = 0; i < map.shops.length; i += 3) shops.push([map.shops[i] / 10, map.shops[i + 1] / 10, map.shops[i + 2]]);
+  return { shops, wayTo, buildings, roads, water, islands, grass: map.grass.map(points), rail, trees, landmarks, names: map.names,
     bounds: [x0, z0, x1, z1], bridge: { ...BRIDGE, length: bl, dir: bd }, addPost, collide, move, nearestRoad, sight, groundY };
 }

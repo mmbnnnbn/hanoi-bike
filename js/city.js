@@ -1,14 +1,21 @@
 // Turns the plain map into 3D shapes. The city is cut into square blocks so far-away blocks can be skipped.
 import * as THREE from 'three';
-import { BLADE_COUNT, SHOP_COUNT, SIGN_GRID, TILE, asphalt, cityMaterial, lawn, paving, signSheet } from './textures.js';
-import { cafe, landmarks, leafy, motorbike, paint, seller, tree } from './models.js';
+import { BLADE_COUNT, SIGN_GRID, TILE, cityMaterial, signSheet, skyPicture, surface } from './textures.js';
+import { baskets, cafe, landmarks, leafy, paint, tree } from './models.js';
 import { hash } from './world.js';
 
 const BLOCK = 150, FLOOR = 3.4, BAY = 3.6;
+// Rendered roof tiles bring their own colour, so houses only shade them.
 const HOUSES = ['#e9c46a', '#f0d9a0', '#e3b75c', '#d9e2c5', '#b9d6c9', '#f2e8d5', '#e8b89a', '#c9d8e4', '#dfc7a5', '#f5efe0', '#e6cf8f', '#cfdcc0'].map((c) => new THREE.Color(c));
+const CLAY = ['#ffffff', '#e6dcd2', '#d2c4b8'].map((c) => new THREE.Color(c));
 const ROOFS = ['#a4553b', '#b4623f', '#97503a'].map((c) => new THREE.Color(c));
 const SHEETS = ['#b9bdb9', '#a9b8c4', '#b98d78', '#9db3a3'].map((c) => new THREE.Color(c));
 const AWNINGS = ['#2f7a52', '#2b62a8', '#c0392b', '#d08a22', '#5a6a72'].map((c) => new THREE.Color(c));
+// Many Old Quarter streets still sell one kind of thing. Numbers are shops in js/textures.js: these fill the gaps between the real shops on the map.
+const TRADES = { 'Hàng Mã': [7, 7, 7, 16], 'Lãn Ông': [12], 'Thuốc Bắc': [12, 9, 9], 'Hàng Gai': [5, 5, 16], 'Hàng Bông': [5, 14, 16], 'Hàng Đào': [14, 14, 14, 14, 14, 10, 17], 'Hàng Ngang': [14, 14, 10], 'Hàng Bạc': [17, 17, 19, 16], 'Hàng Dầu': [10, 10, 10, 14],
+  'Tạ Hiện': [3, 3, 3, 15], 'Lương Ngọc Quyến': [3, 3, 15, 1], 'Đinh Liệt': [3, 15, 14], 'Mã Mây': [19, 15, 1, 3], 'Hàng Buồm': [15, 11, 3], 'Hàng Đường': [11, 11, 14], 'Hàng Quạt': [13, 7], 'Tố Tịch': [13, 11], 'Hàng Thiếc': [9], 'Hàng Đồng': [9, 16], 'Hàng Hòm': [13, 9],
+  'Đồng Xuân': [14, 4, 6], 'Hàng Chiếu': [14, 4], 'Hàng Khoai': [4, 4, 15], 'Hàng Trống': [16, 5], 'Hàng Khay': [16], 'Nhà Thờ': [1, 1, 16], 'Hàng Hành': [1, 1, 15], 'Triệu Việt Vương': [1], 'Hàng Bè': [15, 17], 'Gia Ngư': [15, 4, 0], 'Cầu Gỗ': [16, 15], 'Hàng Giầy': [11, 15, 3], 'Hàng Điếu': [4, 0, 15], 'Hàng Da': [10, 14], 'Hàng Nón': [9, 5], 'Hàng Lược': [7, 15, 16], 'Tràng Tiền': [16, 11] };
+const COMMON = [0, 1, 1, 2, 3, 4, 4, 6, 8, 9, 14, 14, 15, 15, 16, 18, 19];
 const WHITE = new THREE.Color('#ffffff'), pick = (list, r) => list[Math.floor(r * list.length)];
 
 // A list of numbers in a fixed small format that grows as needed. Ordinary lists would take ten times the memory here.
@@ -16,8 +23,10 @@ class Numbers {
   length = 0;
   constructor(Type) { this.data = new Type(1024); }
   push(...values) {
-    if (this.length + values.length > this.data.length) { const old = this.data; this.data = new old.constructor(old.length * 2); this.data.set(old); }
-    for (const v of values) this.data[this.length++] = v;
+    const n = values.length, at = this.length;
+    if (at + n > this.data.length) { const old = this.data; this.data = new old.constructor(old.length * 2); this.data.set(old); }
+    for (let i = 0; i < n; i++) this.data[at + i] = values[i];
+    this.length = at + n;
   }
   attribute(size, normalized = false) { return new THREE.BufferAttribute(this.data.slice(0, this.length), size, normalized); }
 }
@@ -75,11 +84,11 @@ function roof(out, ring, y, c, tile) {
   }
 }
 
-const TRIM = new THREE.Color('#f4eee0'), STEEL = new THREE.Color('#aeb6b8'), GLOOM = new THREE.Color('#8a7660'), FLOOR_TILES = new THREE.Color('#a8917a'), PLANT = new THREE.Color('#5f9440');
+const TRIM = new THREE.Color('#f4eee0'), STEEL = new THREE.Color('#aeb6b8'), GLOOM = new THREE.Color('#8a7660'), PLANT = new THREE.Color('#5f9440');
 
 // One shop, built as a real room behind the wall. Numbers in 256ths match the picture of the shop front.
-function shopRoom(walls, trim, f, s0, w, colour, r) {
-  const X = (px) => s0 + (px / 256) * w, tile = TILE.shop0 + Math.floor(r(1) * SHOP_COUNT), top = FLOOR * 0.711, deep = 1.35, L = X(14), R = X(242), out = [f.n[0], 0, f.n[1]], at = f.at;
+function shopRoom(walls, trim, f, s0, w, colour, r, kind) {
+  const X = (px) => s0 + (px / 256) * w, tile = TILE.shop0 + kind, top = FLOOR * 0.711, deep = 1.35, L = X(14), R = X(242), out = [f.n[0], 0, f.n[1]], at = f.at;
   const wall = (a, b, y0, y1, u0, u1, v0, v1) => walls.quad([at(a, 0, y0), at(b, 0, y0), at(b, 0, y1), at(a, 0, y1)], out, colour, u0, v0, u1, v1, tile);
   wall(s0, L, 0, top, 0, 14 / 256, 0, 0.711);
   wall(R, s0 + w, 0, top, 242 / 256, 1, 0, 0.711);
@@ -87,10 +96,10 @@ function shopRoom(walls, trim, f, s0, w, colour, r) {
   walls.quad([at(L, -deep, 0), at(R, -deep, 0), at(R, -deep, top), at(L, -deep, top)], out, WHITE, 14 / 256, 0, 242 / 256, 0.711, tile); // the back of the shop
   walls.quad([at(L, 0, 0), at(L, -deep, 0), at(L, -deep, top), at(L, 0, top)], [f.a[0], 0, f.a[1]], WHITE, 0.08, 0, 0.42, 0.67, tile);
   walls.quad([at(R, -deep, 0), at(R, 0, 0), at(R, 0, top), at(R, -deep, top)], [-f.a[0], 0, -f.a[1]], WHITE, 0.55, 0, 0.9, 0.67, tile);
-  walls.quad([at(L, 0, 0.04), at(R, 0, 0.04), at(R, -deep, 0.04), at(L, -deep, 0.04)], [0, 1, 0], FLOOR_TILES, 0, 0, 2, 1, TILE.tiles);
+  walls.quad([at(L, 0, 0.04), at(R, 0, 0.04), at(R, -deep, 0.04), at(L, -deep, 0.04)], [0, 1, 0], WHITE, 0, 0, 2, 0.8, TILE.floor);
   walls.quad([at(L, -deep, top), at(R, -deep, top), at(R, 0, top), at(L, 0, top)], [0, -1, 0], GLOOM, 0, 0, 1, 1, TILE.concrete);
   trim.box(f, X(4), X(252), 0, 0.2, FLOOR * (1 - 70 / 256), FLOOR * (1 - 12 / 256), WHITE, tile, [4 / 256, 1 - 70 / 256, 252 / 256, 1 - 12 / 256]); // the sign is a real board
-  if (r(2) < 0.22) { trim.box(f, L, L + (R - L) * (r(3) < 0.4 ? 1 : 0.48), -0.1, -0.04, 0, top, STEEL, TILE.metal, [0, 0, 1, 1], 'lr'); return; } // roller shutter, half or fully closed
+  if (r(2) < 0.12) { trim.box(f, L, L + (R - L) * (r(3) < 0.4 ? 1 : 0.48), -0.1, -0.04, 0, top, WHITE, TILE.roller, [0, 0, 1, 1], 'lr'); return; } // roller shutter, half or fully closed
   const goods = [0.1, 0.05, 0.9, 0.3], c = pick(AWNINGS, r(4)), side = r(5) < 0.5;
   const p = side ? L + 0.1 : R - 0.1 - (R - L) * 0.42;
   trim.box(f, p, p + (R - L) * 0.42, -0.8, -0.3, 0.04, 0.95, WHITE, tile, goods, 'lrt'); // counter
@@ -129,7 +138,7 @@ function windowParts(trim, f, s0, w, y, kind, r, frame) {
     } else { surround(40, 166, 56, 178); sill(40, 166, 178, 0.2); }
     trim.box(f, X(184), X(242), 0.06, 0.4, Y(192), Y(148), TRIM, TILE.modern, [184 / 256, 1 - 192 / 256, 242 / 256, 1 - 148 / 256]); // air conditioner
   } else if (kind === TILE.oldWood) {
-    trim.box(f, X(18), X(238), 0, 0.6, Y(60), Y(60) + 0.08, pick(ROOFS, r(9)), TILE.tiles);
+    trim.box(f, X(18), X(238), 0, 0.6, Y(60), Y(60) + 0.08, pick(CLAY, r(9)), TILE.tiles);
     sill(28, 228, 216, 0.16);
   }
 }
@@ -141,7 +150,7 @@ function plant(trim, f, s, o, y, size) { // three crossed pictures of leaves in 
   trim.box(f, s - 0.14, s + 0.14, o - 0.14, o + 0.14, y, y + 0.26, ROOFS[0]);
 }
 
-function house(b, seed, walls, trim, rich) {
+function house(b, seed, walls, trim, rich, trade) {
   const { ring, flags, levels, open } = b;
   const r = (i) => hash(seed, i), size = Math.abs(THREE.ShapeUtils.area(ring.map(([x, z]) => new THREE.Vector2(x, z))));
   const colour = pick(HOUSES, r(1)), top = levels * FLOOR, big = size > 500, frame = r(7) < 0.7 ? TRIM : colour;
@@ -158,7 +167,7 @@ function house(b, seed, walls, trim, rich) {
 
     const a = [(ax - bx) / len, (az - bz) / len], k = (j) => hash(seed * 1.7 + j, i);
     const f = { a, n, at: (s, o, y) => [bx + a[0] * s + n[0] * o, y, bz + a[1] * s + n[1] * o] };
-    if (shops) for (let j = 0; j < bays; j++) shopRoom(walls, trim, f, j * wide, wide, colour, (q) => hash(seed * 3.1 + j * 17, i * 5 + q));
+    if (shops) for (let j = 0; j < bays; j++) shopRoom(walls, trim, f, j * wide, wide, colour, (q) => hash(seed * 3.1 + j * 17, i * 5 + q), trade(...f.at((j + 0.5) * wide, 1.5, 0), hash(seed * 3.1 + j * 17, i * 5 + 1)));
 
     // Edges that make each house stand apart from the next: corner strips, floor ledges, a cornice.
     trim.box(f, 0, len, 0, 0.34, top - 0.12, top + 0.2, frame);
@@ -208,7 +217,7 @@ function house(b, seed, walls, trim, rich) {
 
   if (ring.length === 4 && levels <= 3 && r(3) < 0.65) { // an old house with a tiled roof, its ridge along the street
     const f = Math.max(0, [...flags].findIndex((x) => x > '1')), p = (i) => ring[(f + i) % 4], h = Math.min(2.6, Math.hypot(p(1)[0] - p(2)[0], p(1)[1] - p(2)[1]) * 0.28);
-    const m = (s, t) => [(s[0] + t[0]) / 2, top + h, (s[1] + t[1]) / 2], up = (s) => [s[0], top, s[1]], c = pick(ROOFS, r(4));
+    const m = (s, t) => [(s[0] + t[0]) / 2, top + h, (s[1] + t[1]) / 2], up = (s) => [s[0], top, s[1]], c = pick(CLAY, r(4));
     const R0 = m(p(0), p(3)), R1 = m(p(1), p(2)), e = Math.hypot(p(0)[0] - p(1)[0], p(0)[1] - p(1)[1]) / 3;
     const slope = (q) => { const v = new THREE.Vector3(...q[1]).sub(new THREE.Vector3(...q[0])).cross(new THREE.Vector3(...q[3]).sub(new THREE.Vector3(...q[0]))).normalize(); return (v.y < 0 ? v.negate() : v).toArray(); };
     for (const q of [[up(p(1)), up(p(0)), R0, R1], [up(p(3)), up(p(2)), R1, R0]]) walls.quad(q, slope(q), c, 0, 0, e, 1.2, TILE.tiles);
@@ -268,21 +277,22 @@ function* along(line, step, from = step / 2) {
 }
 
 function ground(world, sun, sky) {
-  const lambert = (map, color = "#ffffff") => new THREE.MeshLambertMaterial({ map, color, bumpMap: map, bumpScale: 0.7 }), group = new THREE.Group(), [x0, z0, x1, z1] = world.bounds, far = 900;
-  group.add(flatMesh([x0 - far, z0 - far, x1 + far, z0 - far, x1 + far, z1 + far, x0 - far, z0 - far, x1 + far, z1 + far, x0 - far, z1 + far], lambert(paving(), '#ddd6ca'), -10));
-  group.add(flatMesh(areas(world.grass), lambert(lawn()), -9));
+  const group = new THREE.Group(), [x0, z0, x1, z1] = world.bounds, far = 900;
+  group.add(flatMesh([x0 - far, z0 - far, x1 + far, z0 - far, x1 + far, z1 + far, x0 - far, z0 - far, x1 + far, z1 + far, x0 - far, z1 + far], surface('paving', 2.6, '#d8cfc2'), -10));
+  group.add(flatMesh(areas(world.grass), surface('grass', 4, '#b9c98f'), -9));
 
   const water = flatMesh(areas(world.water, world.islands), new THREE.ShaderMaterial({
-    uniforms: { time: { value: 0 }, sun: { value: sun }, sky: { value: sky }, near: { value: 60 }, far: { value: 600 } },
+    uniforms: { time: { value: 0 }, photo: { value: skyPicture() }, turn: { value: sky.turn }, sun: { value: sun }, sky: { value: sky.haze }, near: { value: 60 }, far: { value: 600 } },
     vertexShader: 'varying vec3 p; void main() { p = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
-    fragmentShader: `uniform float time, near, far; uniform vec3 sun, sky; varying vec3 p;
+    fragmentShader: `uniform float time, near, far, turn; uniform sampler2D photo; uniform vec3 sun, sky; varying vec3 p;
       float wave(vec2 q) { q *= 1.9; return sin(q.x * 1.3 + time) * .5 + sin(q.y * 1.7 - time * 1.2 + q.x * .6) * .5 + sin((q.x + q.y) * 3.1 + time * 1.9) * .25; }
       void main() {
         vec3 eye = cameraPosition - p; float d = length(eye); eye /= d;
         float e = .1, h = wave(p.xz), calm = 1. / (1. + d * d * .0012);
         vec3 n = normalize(vec3((h - wave(p.xz + vec2(e, 0.))) * .05 * calm / e, 1., (h - wave(p.xz + vec2(0., e))) * .05 * calm / e));
         float f = .04 + .5 * pow(1. - max(dot(n, eye), 0.), 3.);
-        vec3 c = mix(vec3(.05, .17, .1), sky * vec3(.62, .8, .85), f) + vec3(1., .85, .6) * pow(max(dot(reflect(-eye, n), sun), 0.), 180.) * 1.4;
+        vec3 up = reflect(-eye, n); up.y = max(up.y, .02); vec3 seen = texture2D(photo, vec2(atan(up.z, up.x) / 6.28319 + turn, asin(up.y) / 1.5708)).rgb;
+        vec3 c = mix(vec3(.045, .14, .085), mix(seen, sky, .35) * vec3(.72, .86, .84), f * 1.25) + vec3(1., .85, .6) * pow(max(dot(reflect(-eye, n), sun), 0.), 180.) * 1.4;
         gl_FragColor = vec4(mix(c, sky, smoothstep(near, far, d) * .55), 1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -313,8 +323,7 @@ function ground(world, sun, sky) {
   shadeMesh.geometry.setAttribute('color', new THREE.Float32BufferAttribute(tone, 3));
   group.add(shadeMesh);
 
-  const road = asphalt();
-  group.add(flatMesh(paths, lambert(paving(), '#f0e4d2'), -7), flatMesh(lanes, lambert(road, '#cfc8bd'), -6), flatMesh(tar, lambert(road, '#c4c4c6'), -4), flatMesh(lines, lambert(null, '#ece9df'), -3));
+  group.add(flatMesh(paths, surface('paving', 2.2, '#f0e4d2'), -7), flatMesh(lanes, surface('road', 4, '#d6cdbf', 1.2), -6), flatMesh(tar, surface('road', 5, '#cfcfd2', 1.2), -4), flatMesh(lines, new THREE.MeshLambertMaterial({ color: '#d9d6cc' }), -3));
   return { group, water };
 }
 function ribbonBar(out, x, z, dx, dz, length, width) {
@@ -332,8 +341,20 @@ function copies(shape, spots, shadow = true, material = paint) {
   return m;
 }
 
-export function buildCity(world, sun, sky, rich) {
+export function buildCity(world, sun, sky, rich, lush) { // rich: everything that sticks out of a wall; lush: finer trees close by
   const scene = new THREE.Group(), blocks = new Map(), material = cityMaterial();
+  // What each shop front sells: the real shop standing there if the map has one, otherwise what the street is known for.
+  const shops = new Map(), cell = (x, z) => `${Math.floor(x / 8)},${Math.floor(z / 8)}`;
+  for (const q of world.shops) { const k = cell(q[0], q[1]); if (!shops.has(k)) shops.set(k, []); shops.get(k).push(q); }
+  const trade = (x, _, z, luck) => {
+    let best = null, most = 6.5;
+    for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) for (const q of shops.get(cell(x + i * 8, z + j * 8)) ?? []) { const d = Math.hypot(q[0] - x, q[1] - z); if (!q.used && d < most) { most = d; best = q; } }
+    if (best) { best.used = true; return best[2]; }
+    const street = world.nearestRoad(x, z, 2, true)?.road.name.replace(/^Phố /, ''), list = TRADES[street];
+    return list && (luck * 7.77) % 1 < 0.75 ? pick(list, luck) : pick(COMMON, luck);
+  };
+  // People who stay in one place, as [x, z, angle, what they do, who (0 to 7)], and parked motorbikes, as [x, z, angle, seed].
+  const folk = [], parked = [];
   const block = (x, z) => {
     const k = `${Math.floor(x / BLOCK)},${Math.floor(z / BLOCK)}`;
     if (!blocks.has(k)) blocks.set(k, { x: (Math.floor(x / BLOCK) + 0.5) * BLOCK, z: (Math.floor(z / BLOCK) + 0.5) * BLOCK, walls: new Pieces(), trim: new Pieces(), props: {} });
@@ -343,20 +364,36 @@ export function buildCity(world, sun, sky, rich) {
 
   world.buildings.forEach((b, i) => {
     const at = block(...b.ring[0]);
-    house(b, i + 1, at.walls, at.trim, rich);
+    house(b, i + 1, at.walls, at.trim, rich, trade);
     // Fill the wider pavements: rows of parked motorbikes, food stalls and street sellers.
     b.ring.forEach(([ax, az], j) => {
-      if (b.flags[j] !== '3') return;
+      if (b.flags[j] < '2') return;
       const [bx, bz] = b.ring[(j + 1) % b.ring.length], len = Math.hypot(bx - ax, bz - az), n = [(bz - az) / len, -(bx - ax) / len], turn = Math.atan2(n[0], n[1]), r = hash(i, j + 50);
       const spot = (s, out) => [ax + ((bx - ax) * s) / len + n[0] * out, az + ((bz - az) * s) / len + n[1] * out];
-      const free = (p, radius) => { const near = world.nearestRoad(...p); return !world.collide({ x: p[0], z: p[1] }, radius) && (!near || near.distance > near.road.width / 2 + radius); };
+      const free = (p, radius, inRoad = 0) => { const near = world.nearestRoad(...p); return !world.collide({ x: p[0], z: p[1] }, radius) && (!near || near.distance > near.road.width / 2 + radius - inRoad); };
       if (len < 2.4) return;
-      if (r < 0.5) for (let s = 0.6; s < Math.min(len - 0.5, 7); s += 0.72) {
-        const p = spot(s, 1.15), h = hash(i + s, j);
-        if (h < 0.85 && free(p, 0.35)) { put(`bike${Math.floor(h * 1000) % 4}`, ...p, turn + (h - 0.4) * 0.35); world.addPost(...p, 0.35); }
+      const beer = /Tạ Hiện|Lương Ngọc Quyến/.test(world.nearestRoad(...spot(len / 2, 1.5), 2, true)?.road.name), wide = b.flags[j] === '3', who = (k, s = 0) => Math.floor(hash(i + k * 7.1, j + 9 + s * 3.3) * 8);
+      const chat = (s, out) => { // two people talking in front of a shop
+        const p = spot(s, out), q = spot(s + 0.95, out + 0.1), d = Math.atan2(q[0] - p[0], q[1] - p[1]);
+        if (free(p, 0.3) && free(q, 0.3)) { folk.push([...p, d + 0.25, 'talk', who(1)], [...q, d + Math.PI - 0.25, 'talk', (who(1) + 3) % 8]); world.addPost(...p, 0.22); world.addPost(...q, 0.22); }
+      };
+      const table = (p, nth = 0) => {
+        put('cafe', ...p, turn); world.addPost(...p, 0.9);
+        const s = Math.sin(turn), c = Math.cos(turn);
+        for (const [k, [u, v, face]] of [[0.72, 0, -Math.PI / 2], [-0.72, 0, Math.PI / 2], [0, 0.72, Math.PI]].entries()) if (hash(i + k, j) < 0.85) folk.push([p[0] + u * c + v * s, p[1] - u * s + v * c, turn + face, 'sit', (who(3, nth) + k * 3) % 8, beer]);
+      };
+      if (beer && r < 0.8) for (let s = 1.2; s < len - 0.8; s += 2.2) { const p = spot(s, 1.05); if (free(p, 0.75, 0.9)) table(p, s); }
+      else if (!wide) { if (r < 0.1) chat(len * 0.3, 0.55); }
+      else if (r < 0.66) {
+        const atMarket = Math.hypot(ax + 204.4, az + 748.8) < 40; // its pillars stand proud of the wall
+        for (let s = 0.6; s < Math.min(len - 0.5, 9); s += 0.72) {
+          const p = spot(s, atMarket ? 2 : 1.15), h = hash(i + s, j);
+          if (h < 0.88 && free(p, 0.35)) { parked.push([...p, turn + (h - 0.4) * 0.35, Math.floor(h * 1e4)]); world.addPost(...p, 0.35); }
+        }
       }
-      else if (r < 0.62) { const p = spot(len / 2, 1.3); if (free(p, 0.9)) { put('cafe', ...p, turn); world.addPost(...p, 0.9); } }
-      else if (r < 0.65) { const p = spot(len / 2, 1.6); if (free(p, 0.6)) { put('seller', ...p, turn + Math.PI / 2); world.addPost(...p, 0.5); } }
+      else if (r < 0.8) { const p = spot(len / 2, 1.3); if (free(p, 0.9)) table(p); }
+      else if (r < 0.86) { const p = spot(len / 2, 1.6); if (free(p, 0.6)) { put('baskets', ...p, turn + Math.PI / 2); folk.push([...p, turn + Math.PI / 2, 'talk', 2]); world.addPost(...p, 0.5); } }
+      else chat(len * 0.4, 1.2);
     });
   });
 
@@ -453,8 +490,8 @@ export function buildCity(world, sun, sky, rich) {
   scene.add(copies(rodShape(0.12, 7.2), poles), copies(rodShape(0.035, 3.25), posts, false));
 
   const shapes = {
-    tree0: tree(0), tree1: tree(1), tree2: tree(2), cafe: cafe(), seller: seller(),
-    bike0: motorbike('#b3202a'), bike1: motorbike('#23407a'), bike2: motorbike('#e4e4e0'), bike3: motorbike('#2c2e33'),
+    tree0: tree(0), tree1: tree(1), tree2: tree(2), cafe: cafe(), baskets: baskets(),
+    ...(lush ? { fine0: tree(0, true), fine1: tree(1, true), fine2: tree(2, true) } : {}),
   };
   // Small things are only drawn close by; `reach` is in metres from the middle of a block.
   const details = [];
@@ -462,8 +499,12 @@ export function buildCity(world, sun, sky, rich) {
     if (b.walls.index.length) scene.add(b.walls.mesh(material));
     const trim = b.trim.index.length ? [[b.trim.mesh(material), 280]] : [];
     b.walls = b.trim = null; // built, so let the working copies go
-    for (const [mesh, reach] of [...trim, ...Object.entries(b.props).map(([what, spots]) => [copies(shapes[what], spots, true, what.startsWith('tree') ? leafy() : paint), what.startsWith('tree') ? 420 : 170])]) {
-      details.push({ mesh, reach, x: b.x, z: b.z, tree: mesh.material === leafy() });
+    const props = Object.entries(b.props).flatMap(([what, spots]) => {
+      const kind = what.startsWith('tree') && what[4], make = (shape) => copies(shapes[shape], spots, true, kind ? leafy() : paint);
+      return !kind ? [[make(what), 170]] : lush ? [[make(`fine${kind}`), 190], [make(what), 420, 190]] : [[make(what), 420]]; // close trees have more leaves
+    });
+    for (const [mesh, reach, from = -1] of [...trim, ...props]) {
+      details.push({ mesh, reach, from, x: b.x, z: b.z, tree: mesh.material === leafy() });
       scene.add(mesh);
     }
   }
@@ -471,11 +512,11 @@ export function buildCity(world, sun, sky, rich) {
   scene.add(group, landmarks(world));
 
   return {
-    scene,
+    scene, folk, parked,
     simplify() { for (const d of details) if (!d.tree) d.mesh.castShadow = false; }, // for slow graphics chips
     update(x, z, time, scale) {
       water.material.uniforms.time.value = time;
-      for (const d of details) d.mesh.visible = Math.hypot(d.x - x, d.z - z) < d.reach * scale;
+      for (const d of details) { const far = Math.hypot(d.x - x, d.z - z); d.mesh.visible = far < d.reach * scale && far >= d.from * scale; }
     },
   };
 }
